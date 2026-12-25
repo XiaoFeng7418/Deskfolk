@@ -1,5 +1,6 @@
 import type {PetEvent, PetEventType} from './types';
 import {translate, type AppLocale} from './i18n.ts';
+import {isNativeQuestionReminder} from './reminders.ts';
 import {feedbackKind} from './outcome-feedback.ts';
 import {NORMAL_WORK_MESSAGE, SUPER_WORK_MESSAGE, SUPER_WORK_BUBBLE_PREFIX} from './work-bubble.ts';
 
@@ -9,11 +10,12 @@ const TITLES: Record<PetEventType, string> = {
   stage_complete: '阶段完成', task_complete: '任务完成', needs_input: '等你回复',
   input_resolved: '已收到回答', input_sync: '问题状态同步', info: '有一条通知',
 };
-export const eventTitle = (event: PetEvent, locale: AppLocale) => translate(locale, TITLES[event.type]);
+const isHarnessApproval = (event: PetEvent) => event.source === 'deepseek-harness' && event.nativeApproval && isNativeQuestionReminder(event);
+export const eventTitle = (event: PetEvent, locale: AppLocale) => translate(locale, isHarnessApproval(event) ? '需要你确认' : TITLES[event.type]);
 
 /** A stable audio identity, independent of the language of the visible text. */
 export function eventVoiceMessage(event: PetEvent): string {
-  if (feedbackKind(event)) return '';
+  if (feedbackKind(event) || isHarnessApproval(event)) return '';
   if (event.type === 'work_started') return event.id.startsWith(SUPER_WORK_BUBBLE_PREFIX) ? SUPER_WORK_MESSAGE : NORMAL_WORK_MESSAGE;
   if (['turn_ended', 'task_complete'].includes(event.type)) return '可以休息了......';
   if (event.type === 'needs_input') return '唔，出现问题了';
@@ -22,6 +24,7 @@ export function eventVoiceMessage(event: PetEvent): string {
 
 export function eventMessage(event: PetEvent, locale: AppLocale): {title: string; message: string; meta: string} {
   const t = (message: string) => translate(locale, message);
+  if (isHarnessApproval(event)) return {title: eventTitle(event, locale), message: t('请在 DSH 确认权限。'), meta: event.project ?? ''};
   const negative = feedbackKind(event);
   if (negative) return {
     title: t({failed: '任务失败', paused: '已经暂停', quota: '额度耗尽'}[negative]),

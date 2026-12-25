@@ -32,6 +32,9 @@
 **/bridge.json
 **/history.json
 **/activity.json
+**/recap.json
+**/deepseek-quota.json
+**/claude-quota.json
 **/preferences.json
 **/Cookies
 **/Login Data
@@ -87,6 +90,7 @@ scripts/*
 !scripts/qa-guitar-egg.cjs
 !scripts/qa-easter-eggs-settings.cjs
 !scripts/qa-language.cjs
+!scripts/qa-compat.cjs
 !scripts/export-beret-outfit.py
 !scripts/qa-beret-outfit.cjs
 !scripts/qa-beret-outfit-settings.cjs

@@ -2,17 +2,25 @@ import {open, readdir, stat} from 'node:fs/promises';
 import {join, basename, dirname} from 'node:path';
 import type {CompletionOutcome,PetEvent} from '../shared/types';
 import {CodexProjectCatalog} from './codex-projects.ts';
+import {CodexTurnSignals, type CodexSignals} from './codex-signals.ts';
+
+const QUOTA_ERRORS = new Set(['usage_limit_exceeded', 'session_budget_exceeded', 'api_key_spend_limit_exceeded',
+  'project_spend_limit_exceeded', 'organization_spend_limit_exceeded', 'gateway_spend_limit_exceeded']);
+const START = /"(?:task|turn)_started"/;
 
 /** Only structural lifecycle records are consumed; message/tool bodies are ignored. */
 export function lifecycleEvent(record:any, sessionId:string, cwd?:string, subagent=false):PetEvent|null {
   const p=record?.payload;
-  if(record?.type!=='event_msg' || typeof p?.turn_id!=='string' || !p.turn_id || !['task_started','task_complete','turn_aborted'].includes(p.type))return null;
+  if(record?.type!=='event_msg' || typeof p?.turn_id!=='string' || !p.turn_id)return null;
+  const start=p.type==='task_started'||p.type==='turn_started';
+  if(!start&&p.type!=='task_complete'&&p.type!=='turn_complete'&&p.type!=='turn_aborted')return null;
   if(!Number.isFinite(Date.parse(record.timestamp)))return null;
   // Desktop logs attach terminal errors to task_complete itself. A Stop hook
   // does not have this evidence and must never imply the same successful result.
-  const outcome:CompletionOutcome|undefined=p.type==='task_started'?undefined:p.type==='turn_aborted'?'interrupted':
-    p.error?(p.error.codex_error_info==='usage_limit_exceeded'?'quota_exhausted':'failed'):'success';
-  const type=p.type==='task_started'?'work_started':outcome==='success'?'turn_ended':'interrupted';
+  const quota=QUOTA_ERRORS.has(p.error?.codex_error_info)||p.type==='turn_aborted'&&p.reason==='budget_limited';
+  const outcome:CompletionOutcome|undefined=start?undefined:quota?'quota_exhausted':
+    p.type==='turn_aborted'?'interrupted':p.error?'failed':'success';
+  const type=start?'work_started':outcome==='success'?'turn_ended':'interrupted';
   return {id:`log:${sessionId}:${p.turn_id}:${p.type}`,source:'codex-log',type,
     sessionId,turnId:p.turn_id,projectPath:cwd,project:cwd?basename(cwd):undefined,
     isSubagent:subagent,outcome,createdAt:record.timestamp,read:false};
@@ -25,12 +33,15 @@ interface InputCall {
   remaining:Set<number>;
 }
 interface ObservedSession {
-  file?:string;offset:number;pending:string;cwd?:string;projectId?:string;subagent?:boolean;turnId?:string;
+  candidates?:string[];
+  file?:string;offset:number;pending?:Buffer;skipPartial?:boolean;cwd?:string;projectId?:string;subagent?:boolean;turnId?:string;
   startedAt?:string;
   terminal?:boolean;outcome?:CompletionOutcome;
   inputSyncSignature?:string;inputSyncSequence?:number;
   replayUntil:number;projectSyncPending?:boolean;
   inputs:Map<string,InputCall>;
+  seenInputs:Set<string>;
+  signals?:CodexTurnSignals;
   search?:{end:number;size:number};
 }
 
@@ -48,9 +59,17 @@ export class CodexLifecycleObserver {
   private root:string;private emit:(event:PetEvent)=>void;
   private projects:CodexProjectCatalog;
   private observingSince=Date.now();
+  private onSignalsChanged?:()=>void;
+  private lastSignals=JSON.stringify(CodexTurnSignals.summarize([]));
   private health:CodexMonitorHealth={state:'starting',lastPollAt:null,lastEventAt:null,observedSessions:0,discoveryPending:0};
-  constructor(root:string,emit:(event:PetEvent)=>void){this.root=root;this.emit=emit;this.projects=new CodexProjectCatalog(dirname(root));}
-  track(id?:string){if(id&&/^[a-z0-9-]{20,80}$/i.test(id)&&!this.sessions.has(id))this.sessions.set(id,{offset:0,pending:'',replayUntil:0,inputs:new Map()});}
+  constructor(root:string,emit:(event:PetEvent)=>void,onSignalsChanged?:()=>void){
+    this.root=root;this.emit=emit;this.projects=new CodexProjectCatalog(dirname(root));this.onSignalsChanged=onSignalsChanged;
+  }
+  track(id?:string){if(id&&/^[a-z0-9-]{20,80}$/i.test(id)&&!this.sessions.has(id))this.sessions.set(id,{offset:0,replayUntil:0,inputs:new Map(),seenInputs:new Set()});}
+  getSignals():CodexSignals{
+    // A partial replay can contain a start whose terminal is in the next chunk.
+    return CodexTurnSignals.summarize(Array.from(this.sessions.values(),s=>s.offset>=s.replayUntil?s.signals:undefined));
+  }
   start(){this.timer=setInterval(()=>void this.poll(),750);void this.poll();}
   stop(){clearInterval(this.timer);}
   getHealth():CodexMonitorHealth{return {...this.health,observedSessions:[...this.sessions.values()].filter(x=>!!x.file).length,discoveryPending:this.discoveryQueue.length};}
@@ -79,8 +98,9 @@ export class CodexLifecycleObserver {
           if(record.type!=='session_meta')return undefined;
           // Cache identity only. Instructions and other header content are not
           // needed for observing lifecycle transitions and can be very large.
-          const metadata={id:record.payload?.id,cwd:record.payload?.cwd,
-            source:typeof record.payload?.source==='object'&&record.payload.source?.subagent?{subagent:{}}:undefined};
+          const p=record.payload;
+          const child=p?.source?.subagent||p?.source==='subagent'||p?.thread_source==='subagent';
+          const metadata={id:p?.id,cwd:p?.cwd,source:child?{subagent:{}}:undefined};
           this.metadataCache.set(file,metadata);return metadata;
         }
       }
@@ -121,7 +141,7 @@ export class CodexLifecycleObserver {
       const lines=buffer.subarray(0,n).toString('utf8').split('\n');if(start)lines.shift();
       // Replay from the latest actual start so request call IDs can be paired
       // with native replies, including when the pet starts during that turn.
-      if(lines.some(line=>{if(!line.includes('"event_msg"')||!line.includes('"task_started"'))return false;try{const r=JSON.parse(line);return !!lifecycleEvent(r,'scan')&&r.payload.type==='task_started'}catch{return false}}))return {offset:start,end:0};
+      if(lines.some(line=>{if(!line.includes('"event_msg"')||!START.test(line))return false;try{return lifecycleEvent(JSON.parse(line),'scan')?.type==='work_started'}catch{return false}}))return {offset:start,end:0};
       if(start===0)return {offset:0,end:0};end=start+Math.min(16384,width/2);
     }return end?{end}:{offset:0,end:0};}finally{await f.close();}
   }
@@ -140,12 +160,12 @@ export class CodexLifecycleObserver {
   private async syncInputs(id:string,s:ObservedSession){
     // Until the backward search and bounded forward reads reach the actual
     // end, an empty or partly replayed ledger cannot invalidate stored calls.
-    if(s.search||!s.file||!s.turnId||(await stat(s.file)).size!==s.offset)return;
+    if(s.search||!s.file||!s.turnId)return;
     const pending=[...s.inputs].filter(([,input])=>input.turnId===s.turnId&&input.accepted&&input.remaining.size)
       .map(([callId])=>callId).sort();
     const terminal=s.terminal===true;
     const signature=JSON.stringify([s.turnId,pending,terminal,s.outcome,s.cwd,s.projectId,s.subagent]);
-    if(signature===s.inputSyncSignature)return;
+    if(signature===s.inputSyncSignature||(await stat(s.file)).size!==s.offset)return;
     s.inputSyncSignature=signature;s.inputSyncSequence=(s.inputSyncSequence??0)+1;
     // This is internal state reconciliation, including successful terminal
     // turns that still have unanswered questions. It never presents a notice.
@@ -157,15 +177,21 @@ export class CodexLifecycleObserver {
   private consume(record:any,id:string,s:ObservedSession,initialRecord:boolean){
     // Age alone never decides whether an appended completion is historical.
     // Only bytes already present during catch-up can carry the replay marker.
-    const replayed=initialRecord&&Date.parse(record.timestamp)<this.observingSince;
+    const timestamp=Date.parse(record?.timestamp);
+    if(!Number.isFinite(timestamp))return;
+    const replayed=initialRecord&&timestamp<this.observingSince;
+    const p=record.payload;
+    if(record.type==='event_msg'&&p?.thread_id&&p.thread_id!==id)return;
     const lifecycle=lifecycleEvent(record,id,s.cwd,s.subagent);
     if(lifecycle){
       if(lifecycle.type==='work_started'){
-        if(s.startedAt&&Date.parse(lifecycle.createdAt)<Date.parse(s.startedAt))return;
-        if(s.turnId!==lifecycle.turnId)s.inputs.clear();s.turnId=lifecycle.turnId;s.startedAt=lifecycle.createdAt;
+        if(s.turnId===lifecycle.turnId||s.startedAt&&timestamp<Date.parse(s.startedAt))return;
+        s.inputs.clear();s.seenInputs.clear();s.turnId=lifecycle.turnId;s.startedAt=lifecycle.createdAt;
+        s.signals=s.subagent?undefined:new CodexTurnSignals();
         s.terminal=false;s.outcome=undefined;
       }else if(lifecycle.turnId===s.turnId){
-        s.terminal=true;s.outcome=lifecycle.outcome;
+        if(s.terminal)return;
+        s.terminal=true;s.outcome=lifecycle.outcome;s.signals=undefined;
         if(lifecycle.outcome!=='success')s.inputs.clear();
       }
       this.notify({...lifecycle,projectId:s.projectId,replayed});return;
@@ -176,22 +202,40 @@ export class CodexLifecycleObserver {
         sessionId:id,turnId:s.turnId,projectPath:s.cwd,projectId:s.projectId,project:basename(record.payload.cwd),isSubagent:s.subagent,replayed,createdAt:record.timestamp,read:false});
       return;
     }
-    if(record?.type!=='response_item'||!Number.isFinite(Date.parse(record.timestamp)))return;
-    const p=record.payload;
-    if(p?.type==='function_call'&&/^(?:functions\.)?request_user_input(?:_async)?$/.test(p.name??'')&&s.turnId&&typeof p.call_id==='string'){
+    if(!s.turnId||!p||p.turn_id&&p.turn_id!==s.turnId)return;
+    s.signals?.observe(record,replayed);
+    const item=record.type==='event_msg'&&p.type==='item_completed'?p.item:undefined;
+    // Paginated rollouts include a delivered AgentMessage even when the call
+    // was made through a nested tool namespace. Its id is the original call_id.
+    // The subsequent function_call_output must not post the same question twice.
+    if(item?.type==='AgentMessage'&&item.delivery==='async'&&Array.isArray(item.questions)&&item.questions.length&&
+        typeof item.id==='string'&&item.id&&(!s.terminal||s.outcome==='success')){
+      const prior=s.inputs.get(item.id);
+      if(prior?.accepted||s.seenInputs.has(item.id)&&!prior)return;
+      s.seenInputs.add(item.id);
+      s.inputs.set(item.id,{turnId:s.turnId,asynchronous:true,accepted:true,remaining:new Set<number>(item.questions.keys())});
+      this.notify(this.inputEvent(record,id,s,'needs_input',item.id,s.turnId,replayed));
+      return;
+    }
+    if(record.type!=='response_item'&&item?.type!=='UserMessage')return;
+    if(p.type==='function_call'&&/^(?:(?:functions|message_user)(?:\.|__))?request_user_input(?:_async)?$/.test(p.name??'')&&
+       (!p.namespace||p.namespace==='functions'||p.namespace==='message_user')&&typeof p.call_id==='string'&&p.call_id&&
+       !s.terminal&&!s.seenInputs.has(p.call_id)){
       let argumentsValue;try{argumentsValue=JSON.parse(p.arguments)}catch{return}
       if(!Array.isArray(argumentsValue?.questions)||!argumentsValue.questions.length)return;
       const asynchronous=p.name.endsWith('_async');
-      s.inputs.set(p.call_id,{turnId:s.turnId,asynchronous,accepted:!asynchronous,remaining:new Set(argumentsValue.questions.map((_:unknown,index:number)=>index))});
+      s.seenInputs.add(p.call_id);
+      s.inputs.set(p.call_id,{turnId:s.turnId,asynchronous,accepted:!asynchronous,remaining:new Set<number>(argumentsValue.questions.keys())});
       if(!asynchronous)this.notify(this.inputEvent(record,id,s,'needs_input',p.call_id,s.turnId,replayed));
       return;
     }
     if(p?.type==='function_call_output'){
       const input=s.inputs.get(p.call_id);if(!input)return;
       if(input.asynchronous){
+        if(input.accepted)return;
         let output;try{output=JSON.parse(p.output)}catch{output=undefined}
         if(output?.accepted===true){
-          if(!input.accepted){input.accepted=true;this.notify(this.inputEvent(record,id,s,'needs_input',p.call_id,input.turnId,replayed));}
+          input.accepted=true;this.notify(this.inputEvent(record,id,s,'needs_input',p.call_id,input.turnId,replayed));
         }
         else {
           s.inputs.delete(p.call_id);
@@ -203,14 +247,20 @@ export class CodexLifecycleObserver {
       this.notify(this.inputEvent(record,id,s,'input_resolved',p.call_id,input.turnId,replayed));
       return;
     }
-    if(p?.type!=='message'||p.role!=='user'||!Array.isArray(p.content))return;
+    if(!s.inputs.size)return;
+    const textParts=item?.type==='UserMessage'?item.content:p.type==='message'&&p.role==='user'?p.content:undefined;
+    if(!Array.isArray(textParts))return;
     // The native desktop reply has a dedicated envelope and an encoded call ID.
     // Ordinary user messages and inter-agent messages cannot resolve questions.
-    const content=p.content.filter((x:any)=>x.type==='input_text').map((x:any)=>x.text??'').join('\n').trim();
+    let content=textParts.filter((x:any)=>x?.type===(item?'text':'input_text')).map((x:any)=>x.text??'').join('\n').trim();
+    const separator='\n## My request for Codex:\n';
+    if(content.startsWith('# Context from my IDE setup:\n')&&content.includes(separator)){
+      content=content.slice(content.lastIndexOf(separator)+separator.length).trim();
+    }
     const envelope=/^<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>$/.exec(content);
     if(!envelope)return;
     let replies;try{replies=JSON.parse(envelope[1])}catch{return}
-    if(!Array.isArray(replies))return;
+    if(!Array.isArray(replies))replies=[replies];
     const resolved:{callId:string;turnId:string}[]=[];
     const replyTurn=p.internal_chat_message_metadata_passthrough?.turn_id;
     for(const reply of replies){
@@ -225,12 +275,22 @@ export class CodexLifecycleObserver {
     for(const item of resolved)this.notify(this.inputEvent(record,id,s,'input_resolved',item.callId,item.turnId,replayed));
   }
   private relevant(line:string,s:ObservedSession):boolean {
-    if(line.includes('"turn_context"'))return true;
-    if(line.includes('"event_msg"')&&/(?:"task_started"|"task_complete"|"turn_aborted")/.test(line))return true;
-    if(!line.includes('"response_item"'))return false;
-    if(line.includes('send_user_message_question_reply'))return true;
-    if(line.includes('"function_call"')&&/request_user_input(?:_async)?"/.test(line))return true;
-    return line.includes('"function_call_output"')&&[...s.inputs.keys()].some(id=>line.includes(`"${id}"`));
+    // Codex writes the discriminator before large content fields. Avoid
+    // scanning the body of e.g. a context replacement or embedded image.
+    const prefix=line.slice(0,1024);
+    if(prefix.includes('"turn_context"'))return true;
+    if(prefix.includes('"event_msg"')){
+      if(/"(?:(?:task|turn)_(?:started|complete)|turn_aborted|context_compacted|agent_reasoning|sub_agent_activity)"/.test(prefix))return true;
+      if(!prefix.includes('"item_completed"'))return false;
+      if(/"(?:Reasoning|SubAgentActivity|ContextCompaction|FileChange|CommandExecution)"/.test(prefix))return true;
+      if(prefix.includes('"AgentMessage"')&&line.includes('"questions"'))return true;
+      return s.inputs.size>0&&prefix.includes('"UserMessage"')&&line.includes('send_user_message_question_reply');
+    }
+    if(!prefix.includes('"response_item"'))return false;
+    if(s.inputs.size&&line.includes('send_user_message_question_reply'))return true;
+    if(/"(?:custom_tool_call|function_call)"/.test(prefix))return /(?:request_user_input(?:_async)?|followup_task|exec_command|shell(?:_command)?|write_stdin|apply_patch)"/.test(prefix);
+    if(prefix.includes('"reasoning"'))return true;
+    return !!(s.inputs.size||s.signals?.hasPendingTools)&&/"(?:custom_tool_call|function_call)_output"/.test(prefix);
   }
   async poll(){
     if(this.busy)return;this.busy=true;
@@ -239,29 +299,37 @@ export class CodexLifecycleObserver {
       // about task state from missing events or quiet log timestamps.
       await readdir(this.root);
       await this.projects.refresh();
-      if(Date.now()-this.refreshed>5000){this.files=await this.catalog(this.root);await this.discover();this.refreshed=Date.now();}
+      if(Date.now()-this.refreshed>5000){
+        this.files=await this.catalog(this.root);
+        for(const session of this.sessions.values())session.candidates=undefined;
+        await this.discover();this.refreshed=Date.now();
+      }
       else for(const file of this.discoveryQueue.splice(0,8)){
         const meta=await this.metadata(file).catch(()=>undefined);
         if(!(typeof meta?.source==='object'&&meta.source?.subagent))this.track(meta?.id);
       }
       for(const [id,s] of this.sessions){
-        const entries=await Promise.all(this.files.filter(f=>basename(f).includes(id)).map(async file=>{
-          const value=await stat(file).catch(()=>undefined);return value?{file,mtime:value.mtimeMs}:undefined;
+        // The catalog is stable between refreshes. Cache each match and reuse
+        // its stat so quiet sessions need just one filesystem request per poll.
+        s.candidates??=this.files.filter(f=>basename(f).includes(id));
+        const entries=await Promise.all(s.candidates.map(async file=>{
+          const value=await stat(file).catch(()=>undefined);return value?{file,mtime:value.mtimeMs,size:value.size}:undefined;
         }));
         const candidates=entries.filter((x):x is NonNullable<typeof x>=>!!x);
         candidates.sort((a,b)=>b.mtime-a.mtime);
-        let selected:{file:string;meta:any}|undefined;
+        let selected:{file:string;size:number;meta:any}|undefined;
         for(const candidate of candidates){
-          if(candidate.file===s.file){selected={file:candidate.file,meta:{id,cwd:s.cwd,source:s.subagent?{subagent:{}}:'vscode'}};break;}
+          if(candidate.file===s.file){selected={...candidate,meta:{id,cwd:s.cwd,source:s.subagent?{subagent:{}}:'vscode'}};break;}
           const meta=await this.metadata(candidate.file);
-          if(meta?.id===id){selected={file:candidate.file,meta};break;}
+          if(meta?.id===id){selected={...candidate,meta};break;}
         }
         if(!selected)continue;
-        const {file,meta}=selected,size=(await stat(file)).size;
+        const {file,meta,size}=selected;
         if(file!==s.file || size<s.offset || (s.search&&size<s.search.size)){
           s.cwd=meta.cwd;s.subagent=typeof meta.source==='object'&&!!meta.source?.subagent;
-          s.file=file;s.pending='';s.offset=0;s.replayUntil=size;s.search={end:size,size};s.turnId=undefined;s.startedAt=undefined;
-          s.terminal=false;s.outcome=undefined;s.inputSyncSignature=undefined;s.inputs.clear();s.projectSyncPending=true;
+          s.file=file;s.pending=undefined;s.skipPartial=false;s.offset=0;s.replayUntil=size;s.search={end:size,size};s.turnId=undefined;s.startedAt=undefined;
+          s.terminal=false;s.outcome=undefined;s.inputSyncSignature=undefined;s.inputs.clear();s.seenInputs.clear();
+          s.signals=undefined;s.projectSyncPending=true;
         }
         // Sidebar assignment is independent of cwd and may change without any
         // new lifecycle log bytes. Reconcile identity without starting a task.
@@ -275,25 +343,29 @@ export class CodexLifecycleObserver {
           const result=await this.initialOffset(file,s.search.end);
           if(result.offset===undefined){s.search.end=result.end;continue;}
           s.offset=result.offset;s.search=undefined;
-          if(s.offset>0)s.pending='__skip_partial__';
+          s.skipPartial=s.offset>0;
         }
         if(size===s.offset){
           if(s.projectSyncPending&&s.turnId)this.syncProject(id,s);
           await this.syncInputs(id,s);continue;
         }
-        const readStart=s.offset;
-        const f=await open(file,'r');const data=Buffer.alloc(Math.min(size-s.offset,8*1024*1024));
-        const n=(await f.read(data,0,data.length,s.offset)).bytesRead;await f.close();s.offset+=n;
-        let chunk=data.subarray(0,n).toString('utf8');
-        let lineEnd=readStart-Buffer.byteLength(s.pending);
-        if(s.pending==='__skip_partial__'){const i=chunk.indexOf('\n');if(i<0)continue;lineEnd=readStart+Buffer.byteLength(chunk.slice(0,i+1));chunk=chunk.slice(i+1);s.pending='';}
-        const lines=(s.pending+chunk).split('\n');s.pending=lines.pop()??'';
-        for(const line of lines){
-          lineEnd+=Buffer.byteLength(line)+1;
-          // Skip large conversation bodies before parsing. Lifecycle records are small.
+        const data=Buffer.alloc(Math.min(size-s.offset,8*1024*1024));
+        const f=await open(file,'r');let n:number;
+        try{n=(await f.read(data,0,data.length,s.offset)).bytesRead;}finally{await f.close();}
+        // Split records by byte offset before decoding. Both an append and a
+        // bounded read can end in the middle of a multibyte path or reply.
+        const readStart=s.offset-(s.pending?.length??0);
+        const chunk=s.pending?Buffer.concat([s.pending,data.subarray(0,n)]):data.subarray(0,n);
+        s.offset+=n;s.pending=undefined;
+        let cursor=0;
+        for(let end=chunk.indexOf(10);end>=0;end=chunk.indexOf(10,cursor)){
+          const start=cursor;cursor=end+1;
+          if(s.skipPartial){s.skipPartial=false;continue;}
+          const line=chunk.toString('utf8',start,end);
           if(!this.relevant(line,s))continue;
-          try{this.consume(JSON.parse(line),id,s,lineEnd<=s.replayUntil);}catch{}
+          try{this.consume(JSON.parse(line),id,s,readStart+cursor<=s.replayUntil);}catch{}
         }
+        if(!s.skipPartial&&cursor<chunk.length)s.pending=Buffer.from(chunk.subarray(cursor));
         // A persisted pending question can already know this turn. A replayed
         // start must not rewind it, so apply its current sidebar assignment as
         // separate metadata once catch-up has established the latest turn ID.
@@ -301,6 +373,11 @@ export class CodexLifecycleObserver {
         if(s.offset===size)await this.syncInputs(id,s);
       }
       this.health.state='watching';this.health.lastPollAt=new Date().toISOString();
-    }catch(error){this.health.state='unavailable';console.warn('Codex lifecycle read deferred:',(error as NodeJS.ErrnoException).code??'read_failed');}finally{this.busy=false;}
+    }catch(error){this.health.state='unavailable';console.warn('Codex lifecycle read deferred:',(error as NodeJS.ErrnoException).code??'read_failed');}
+    finally{
+      this.busy=false;
+      const next=JSON.stringify(this.getSignals());
+      if(next!==this.lastSignals){this.lastSignals=next;this.onSignalsChanged?.();}
+    }
   }
 }

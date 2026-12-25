@@ -1,5 +1,7 @@
 import type {CodexQuotaSnapshot} from './quota';
 import type {FollowAgent} from './agents';
+import type {DailyRecap} from './recap';
+import type {FileDropResult} from './file-drop';
 import type {BriefNote} from './morning-brief';
 import type {AppLocale, LanguagePreference} from './i18n';
 
@@ -26,8 +28,17 @@ export type CompletionOutcome = "success" | "interrupted" | "failed" | "quota_ex
 export type ActivityPhase = "idle" | "working" | "asking";
 /** Native agent tool gesture: typing for commands, writing for file edits. */
 export type ToolGesture = "type" | "write";
+export interface CodexSignals {
+  activeSubagentCount: number;
+  thinking: boolean;
+  compactedAt: string | null;
+}
 export interface PetActivity {
+  codexSignals?: CodexSignals;
   phase: ActivityPhase;
+  waitingFor?: 'input' | 'approval';
+  /** Followed native requests, including those outside the dominant session. */
+  pendingRequests?: Array<{sessionId: string; turnId: string; callId: string}>;
   sessionId?: string;
   updatedAt: string;
   workingProjectCount?: number;
@@ -58,6 +69,7 @@ export interface PetEvent {
   nativeCallId?: string;
   /** Internal native-log reconciliation; never a user-facing notification. */
   nativePendingInputIds?: string[];
+  nativePendingApprovalIds?: string[];
   nativeTurnTerminal?: boolean;
   /** A clean native completion or an explicitly verified task milestone. */
   outcome?: CompletionOutcome;
@@ -86,6 +98,9 @@ export interface PetPreferences {
   outfit: PetOutfit;
   scale: number;
   idleDance: boolean;
+  idleWanderRange?: number;
+  edgePeek?: boolean;
+  dailyRecap?: boolean;
   reducedMotion: boolean;
   bubbleSeconds: number;
   startWithCodex: boolean;
@@ -102,6 +117,9 @@ export interface PetPreferences {
 }
 
 export interface ProjectDashboardData {
+  deepSeekSubagentCount?: number;
+  recap?: DailyRecap;
+  codexSignals?: CodexSignals;
   locale?: AppLocale;
   capturedAt: string;
   bridgeReady: boolean;
@@ -116,7 +134,7 @@ export interface ProjectDashboardData {
   workingProjectCount: number;
   pendingRequestCount: number;
   projects: Array<{
-    key: string; name: string; path?: string;
+    key: string; name: string; path?: string; codexSessionId?: string;
     state: 'working' | 'asking' | 'approval' | 'paused' | 'failed' | 'quota_exhausted' | 'completed' | 'idle';
     sessionCount: number; workingSessionCount: number;
     lastEventAt: string; lastEventLabel: string;
@@ -129,7 +147,7 @@ export interface ProjectDashboardData {
 export interface AgentConnections {
   codex: { state: 'starting' | 'watching' | 'unavailable' | 'disabled'; lastEventAt: string | null };
   claude: { hooksInstalled: boolean; lastEventAt: string | null };
-  deepseek: { pluginInstalled: boolean; lastEventAt: string | null };
+  deepseek: { lastEventAt: string | null };
 }
 
 export interface PetBootstrap {
@@ -146,11 +164,13 @@ export interface PetBootstrap {
 
 }
 
-export interface PetLayout { width:number;height:number;anchorX:number;anchorY:number;visible:{x:number;y:number;width:number;height:number};overlay:boolean; }
+export interface PetLayout { width:number;height:number;anchorX:number;anchorY:number;visible:{x:number;y:number;width:number;height:number};overlay:boolean;idle?:boolean; }
 export interface PetBridge {
   onCursor(callback:(point:{x:number;y:number})=>void):()=>void;
   setLayout(layout:PetLayout):void;
-  onViewport(callback:(viewport:{left:number;width:number})=>void):()=>void;
+  onViewport(callback:(viewport:{left:number;width:number;clip?:string})=>void):()=>void;
+  dropFiles(files: File[]): Promise<FileDropResult>;
+  openProjects(): void;
   getBootstrap(): Promise<PetBootstrap>;
   getProjects(): Promise<ProjectDashboardData>;
   getQuota(): Promise<CodexQuotaSnapshot>;
@@ -163,7 +183,7 @@ export interface PetBridge {
   markRead(id: string): Promise<void>;
   sendTest(type: PetEventType): Promise<void>;
   openSettings(): void;
-  openCodex(): Promise<{ok:boolean;error?:string}>;
+  openCodex(sessionId?: string): Promise<{ok:boolean;error?:string;targeted?:boolean}>;
   /** Bring the DSH desktop window forward; Codex keeps its own entry point. */
   openDsh(): Promise<{ok:boolean;error?:string}>;
   /** The Skills Morning Brief note for this reading (null if refused). */

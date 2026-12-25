@@ -1,9 +1,11 @@
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   nativeImage,
+  powerMonitor,
   screen,
   shell,
   Tray,
@@ -38,10 +40,14 @@ import { syncCodexStartup } from './codex-startup';
 import { RendererEventQueue } from './renderer-events';
 import {shouldPresentAcceptedEvent} from './event-presentation';
 import {CurrentQuestionLedger} from './current-questions';
+import {isCodexSessionId} from '../shared/codex-session';
 import {projectDashboard} from '../shared/project-dashboard';
+import {ActivityRecap} from '../shared/recap';
+import {IdlePlacement} from './idle-placement';
+import {registerFileDrop} from './file-drop';
 import {CodexQuotaMonitor} from './codex-quota';
 import {parseClaudeQuota,selectQuota,unknownClaudeQuota,unknownCodexQuota,unknownDeepSeekQuota,deepSeekBalanceQuota,type CodexQuotaSnapshot,type DeepSeekBalanceReading} from '../shared/quota';
-import {costMeterBalance,type CostMeterLedger} from '../shared/deepseek-balance';
+import {costMeterBalance, manualDeepSeekBalance, type CostMeterLedger} from '../shared/deepseek-balance';
 import {ClaudeCodeAdapter} from './claude-code';
 import {ClaudeToolTracker} from './claude-tools';
 import {DeepSeekHarnessAdapter,parseDeepSeekHarnessEnvelope} from './deepseek-harness';
@@ -74,6 +80,9 @@ const DEFAULT_PREFERENCES: PetPreferences = {
   outfit: "uniform",
   scale: 1,
   idleDance: true,
+  idleWanderRange: 0,
+  edgePeek: false,
+  dailyRecap: true,
   reducedMotion: false,
   bubbleSeconds: 8,
   startWithCodex: true,
@@ -93,6 +102,8 @@ const preferencesPath = join(userDataPath, "preferences.json");
 const historyPath = join(userDataPath, "history.json");
 const bridgePath = join(userDataPath, "bridge.json");
 const activityPath = join(userDataPath, "activity.json");
+const recapPath = join(userDataPath, 'recap.json');
+const manualBalancePath = join(userDataPath, 'deepseek-quota.json');
 const claudeQuotaPath = join(userDataPath, "claude-quota.json");
 const morningBriefPath = join(userDataPath, "morning-brief.json");
 
@@ -101,9 +112,14 @@ let settingsWindow: BrowserWindow | null = null;
 let projectsWindow: BrowserWindow | null = null;
 const rendererEvents=new RendererEventQueue(event=>mainWindow?.webContents.send('pet:event',event));
 /** Aggregate of the followed agent(s); every session is still tracked. */
-function currentActivity() { return dominantActivity(visibleSessions(sessionActivities,preferences.followAgent)); }
+function currentActivity(): PetActivity {
+  const activity = dominantActivity(visibleSessions(sessionActivities, preferences.followAgent));
+  if (follows(preferences.followAgent, 'codex') && lifecycle) activity.codexSignals = lifecycle.getSignals();
+  return activity;
+}
 function currentProjects():ProjectDashboardData {
   return projectDashboard(sessionActivities,history,{preferences,bridgeReady:!!bridgeServer?.listening,
+    recap:recap?.snapshot(preferences.followAgent), codexSignals:lifecycle?.getSignals(),
     locale: resolveLocale(preferences.language, app.getLocale()),
     monitor:lifecycle?.getHealth()??{state:process.env.PET_TEST_MODE==='1'?'disabled':'starting',lastPollAt:null,lastEventAt:null,observedSessions:0,discoveryPending:0},
     projectName:id=>lifecycle?.getProjectName(id)});
@@ -114,10 +130,17 @@ let trayMenu: Menu | null = null;
 let bridgeServer: Server | null = null;
 let accessToken = "";
 let preferences = { ...DEFAULT_PREFERENCES };
+let preferencesReadable = false;
 const t = (message: string) => translate(resolveLocale(preferences.language, app.getLocale()), message);
 let preferenceSaveQueue: Promise<PetPreferences | void> = Promise.resolve();
 let history: PetEvent[] = [];
 let sessionActivities: SessionActivities = {};
+let recap: ActivityRecap | undefined;
+let recapTimer: ReturnType<typeof setInterval> | undefined;
+function saveRecap() {
+  try { recap?.flush(value => writeJsonAtomically(recapPath, value)); }
+  catch { console.warn('Deskfolk could not save the daily recap.'); }
+}
 const successfulCompletions=new Set<string>();
 const currentQuestions=new CurrentQuestionLedger();
 let lifecycle: CodexLifecycleObserver | undefined;
@@ -133,7 +156,8 @@ function sendTool(force=false){
   const now=Date.now(),isWorking=(id:string)=>sessionActivities[id]?.phase==='working';
   const claude=follows(preferences.followAgent,'claude')?claudeTools.current(now,isWorking):null;
   const deepseek=follows(preferences.followAgent,'deepseek')?deepSeekTools.current(now,isWorking):null;
-  const gesture=lastAgent==='deepseek'?deepseek??claude:claude??deepseek;
+  const codex=follows(preferences.followAgent,'codex')?lifecycle?.getSignals().tool??null:null;
+  const gesture=(lastAgent==='deepseek'?deepseek:lastAgent==='codex'?codex:claude)??codex??deepseek??claude;
   clearTimeout(toolTimer);toolTimer=undefined;
   const deadlines=[claudeTools.nextChangeAt(),deepSeekTools.nextChangeAt()].filter((value):value is number=>value!==undefined);
   const next=deadlines.length?Math.min(...deadlines):undefined;
@@ -149,15 +173,20 @@ let lastAgent: AgentName | undefined;
 /** DSH keeps its prepaid balance in the cost meter ledger, not in the bridge. */
 const DSH_HOME = process.env.DSH_HOME || join(homedir(), '.dsh');
 const DSH_LEDGER_PATH = join(DSH_HOME, 'storages', 'cost-meter', 'ledger.json');
+const DSH_USAGE_PATH = join(DSH_HOME, 'storages', 'cost-meter', 'external_usage.json');
 let ledgerRead: {key: string; reading: DeepSeekBalanceReading | null} | null = null;
 
-/** Read the ledger only when it changed; the meter rewrites it after each call. */
+/** The optional hand-set balance is independent of the cost-meter plugin. */
 function deepseekBalanceReading(): DeepSeekBalanceReading | null {
   try {
+    const manual = manualDeepSeekBalance(readJson(manualBalancePath, null));
+    if (manual) return manual;
     const stat = statSync(DSH_LEDGER_PATH);
-    const key = `${stat.mtimeMs}:${stat.size}`;
+    const usage = statSync(DSH_USAGE_PATH, {throwIfNoEntry: false});
+    const key = [stat.mtimeMs, stat.size, usage?.mtimeMs, usage?.size, usage && Math.floor(Date.now()/60000)].join(':');
     if (ledgerRead?.key === key) return ledgerRead.reading;
-    const reading = costMeterBalance(readJson<CostMeterLedger>(DSH_LEDGER_PATH, {}));
+    const external = !usage ? undefined : usage.size > 512 * 1024 ? null : readJson<unknown>(DSH_USAGE_PATH, null);
+    const reading = costMeterBalance(readJson<CostMeterLedger>(DSH_LEDGER_PATH, {}), external);
     ledgerRead = {key, reading};
     return reading;
   } catch {
@@ -173,6 +202,7 @@ function deepseekQuota(): CodexQuotaSnapshot {
 function quotaSnapshot(): CodexQuotaSnapshot {
   const codex=quotaMonitor?.snapshot()??unknownCodexQuota();
   const follow=preferences.followAgent;
+  if(follow==='codex')return codex;
   const active=currentActivity();
   const recent=lastAgent??(active.phase!=='idle'&&active.sessionId?sessionAgent(active.sessionId):undefined);
   if(follow==='deepseek'||(follow==='all'&&recent==='deepseek'))return deepseekQuota();
@@ -199,6 +229,8 @@ let lastDedupAt = 0;
 let dragPosition: { x: number; y: number } | null = null;
 let mouseIgnored = true;
 let petLayout: PetLayout | null = null;
+const placement = new IdlePlacement();
+const movePet = (x: number, y: number) => mainWindow?.setPosition(x, y);
 let layoutAnchorWorld: {x:number;y:number} | null = null;
 let layoutPositionTimer:ReturnType<typeof setTimeout>|undefined;
 let layoutPositionTarget:{x:number;y:number}|undefined;
@@ -206,7 +238,7 @@ function sendViewport(){
  if(!mainWindow||mainWindow.isDestroyed())return;
  const b=mainWindow.getBounds(),area=screen.getDisplayMatching(b).workArea;
  const left=Math.max(0,area.x-b.x),right=Math.min(b.width,area.x+area.width-b.x);
- mainWindow.webContents.send('pet:viewport',{left,width:Math.max(0,right-left)});
+ mainWindow.webContents.send('pet:viewport',{left,width:Math.max(0,right-left),clip:placement.clip(b)});
 }
 let positionSaveTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -228,22 +260,27 @@ function writeJsonAtomically(filePath: string, value: unknown): void {
   mkdirSync(userDataPath, { recursive: true });
   const contents = JSON.stringify(value, null, 2);
   const temporaryPath = filePath + "." + process.pid + "." + randomUUID() + ".tmp";
-  writeFileSync(temporaryPath, contents, {
-    encoding: "utf8",
-    mode: 0o600,
-  });
+  let replaced = false;
   try {
-    renameSync(temporaryPath, filePath);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (process.platform !== "win32" || !["EXDEV", "EPERM", "EACCES", "EEXIST", "EBUSY"].includes(code ?? "")) {
-      throw error;
-    }
-    writeFileSync(filePath, contents, { encoding: "utf8", mode: 0o600 });
+    writeFileSync(temporaryPath, contents, {encoding: 'utf8', mode: 0o600});
     try {
-      unlinkSync(temporaryPath);
-    } catch (cleanupError) {
-      console.warn("Deskfolk could not remove a temporary JSON file:", cleanupError);
+      renameSync(temporaryPath, filePath);
+      replaced = true;
+    } catch (error) {
+      // Keep the compatibility fallback for replaceable caches. Never truncate
+      // the last good preferences or recap if a locked file cannot be replaced.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (filePath === preferencesPath || filePath === recapPath || process.platform !== 'win32' ||
+          !['EXDEV', 'EPERM', 'EACCES', 'EEXIST', 'EBUSY'].includes(code ?? '')) throw error;
+      writeFileSync(filePath, contents, {encoding: 'utf8', mode: 0o600});
+    }
+  } finally {
+    if (!replaced) {
+      try { unlinkSync(temporaryPath); }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT') console.warn('Deskfolk could not remove a temporary JSON file.', code);
+      }
     }
   }
 }
@@ -273,6 +310,10 @@ function normalizePreferences(input: Partial<PetPreferences>): PetPreferences {
     outfit: input.outfit === "uniform" || input.outfit === "beret" ? input.outfit : preferences.outfit,
     scale,
     idleDance: typeof input.idleDance === "boolean" ? input.idleDance : preferences.idleDance,
+    idleWanderRange: typeof input.idleWanderRange === 'number' && [0,80,160,240].includes(input.idleWanderRange)
+      ? input.idleWanderRange : preferences.idleWanderRange,
+    edgePeek: typeof input.edgePeek === 'boolean' ? input.edgePeek : preferences.edgePeek,
+    dailyRecap: typeof input.dailyRecap === 'boolean' ? input.dailyRecap : preferences.dailyRecap,
     reducedMotion: typeof input.reducedMotion === "boolean"
       ? input.reducedMotion
       : preferences.reducedMotion,
@@ -324,6 +365,8 @@ function makeEvent(input: Record<string, unknown>, source: EventSource): PetEven
     nativeCallId: sanitizeText(input.nativeCallId??legacyCallId, 120),
     nativePendingInputIds:source==='deepseek-harness'&&Array.isArray(input.nativePendingInputIds)
       ?input.nativePendingInputIds.map(id=>sanitizeText(id,120)).filter((id):id is string=>!!id):undefined,
+    nativePendingApprovalIds:source==='deepseek-harness'&&Array.isArray(input.nativePendingApprovalIds)
+      ?input.nativePendingApprovalIds.map(id=>sanitizeText(id,120)).filter((id):id is string=>!!id):undefined,
     nativeTurnTerminal:source==='deepseek-harness'&&typeof input.nativeTurnTerminal==='boolean'?input.nativeTurnTerminal:undefined,
     outcome,
     replayed: input.replayed === true,
@@ -333,7 +376,9 @@ function makeEvent(input: Record<string, unknown>, source: EventSource): PetEven
 }
 
 function eventSignature(event: PetEvent): string {
-  return [event.type, event.sessionId, event.turnId, event.questionId, event.nativeCallId, event.outcome, event.project ?? "", event.stage ?? "", event.message ?? ""].join("|");
+  return JSON.stringify([event.source, event.type, event.sessionId, event.turnId, event.questionId, event.nativeCallId,
+    event.outcome, event.project, event.projectPath, event.stage, event.message, event.isSubagent, event.replayed,
+    event.nativeApproval, event.nativePendingInputIds, event.nativePendingApprovalIds, event.nativeTurnTerminal]);
 }
 
 function acceptEvent(event: PetEvent): void {
@@ -374,9 +419,10 @@ function acceptEvent(event: PetEvent): void {
   const before=currentActivity();
   const beforeSessions=sessionActivities;
   if (!event.questionId) sessionActivities = updateSessionActivities(sessionActivities, event, now);
-  const fingerprint=(a:PetActivity)=>JSON.stringify([a.phase,a.sessionId,a.workingProjectCount,a.fullPower]);
+  const fingerprint=(a:PetActivity)=>JSON.stringify([a.phase,a.sessionId,a.waitingFor,a.pendingRequests,a.workingProjectCount,a.fullPower]);
   const stateChanged=fingerprint(before)!==fingerprint(currentActivity());
   const acceptedSession=event.sessionId?sessionActivities[event.sessionId]:undefined;
+  if (recap?.observe(event, acceptedSession, now) && !event.replayed) saveRecap();
   if(acceptedSession?.turnId===event.turnId&&
     (!isQuestionReminder(event)||shouldDeliverBufferedEvent(sessionActivities,event)))currentQuestions.accepted(event);
   sendProjects();
@@ -541,8 +587,36 @@ async function startBridge(): Promise<void> {
   });
 }
 
-function loadPreferences(): void {
-  preferences = normalizePreferences(readJson<Partial<PetPreferences>>(preferencesPath, {}));
+function warnAboutSettings(message: string) {
+  void dialog.showMessageBox({type: 'warning', title: APP_NAME, message: t(message)}).catch(() => console.warn(message));
+}
+
+function removeRecap() {
+  try { unlinkSync(recapPath); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+}
+
+function clearDisabledRecap() {
+  try { removeRecap(); }
+  catch { warnAboutSettings('今日小结已关闭。旧文件暂时无法删除，下次启动时会重试。'); }
+}
+
+function loadPreferences(): boolean {
+  let readable = true;
+  try {
+    const saved = JSON.parse(readFileSync(preferencesPath, 'utf8'));
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw Error('Invalid preferences');
+    if (Object.hasOwn(saved, 'dailyRecap') && typeof saved.dailyRecap !== 'boolean') throw Error('Invalid daily recap preference');
+    preferences = normalizePreferences(saved);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      readable = false;
+      preferences.dailyRecap = false;
+      warnAboutSettings('无法读取 preferences.json。已暂停今日小结并保留原文件。请修复设置文件后重启 Deskfolk。');
+    }
+  }
+  if (preferences.dailyRecap) recap = new ActivityRecap(readJson(recapPath, null));
+  else if (readable) clearDisabledRecap();
   history = readJson<PetEvent[]>(historyPath, []).filter(event=>
     !['needs_input','approval_needed'].includes(event.type)||isQuestionReminder(event)).slice(0, 20);
   for(const event of history)if(isSuccessfulCompletion(event))successfulCompletions.add(successfulCompletionIdentity(event));
@@ -560,6 +634,7 @@ function loadPreferences(): void {
   lastMcpEventAt = history.find((event) => event.source === "mcp")?.createdAt ?? null;
   lastClaudeEventAt = history.find((event) => event.source === "claude-code")?.createdAt ?? null;
   lastDeepSeekEventAt = history.find((event) => event.source === 'deepseek-harness')?.createdAt ?? null;
+  return readable;
 }
 
 /** Deskfolk hooks present in the user's Claude Code settings (read-only check). */
@@ -573,7 +648,7 @@ function agentConnections(): AgentConnections {
     codex:{state:health?.state??(process.env.PET_TEST_MODE==='1'?'disabled':'starting'),
       lastEventAt:health?.lastEventAt??history.find(event=>event.source==='codex-log')?.createdAt??null},
     claude:{hooksInstalled:claudeHooksInstalled(),lastEventAt:lastClaudeEventAt},
-    deepseek:{pluginInstalled:!!lastDeepSeekEventAt,lastEventAt:lastDeepSeekEventAt},
+    deepseek:{lastEventAt:lastDeepSeekEventAt},
   };
 }
 
@@ -604,7 +679,7 @@ function savePosition(): void {
   clearTimeout(positionSaveTimer);
   positionSaveTimer = undefined;
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  const [x, y] = mainWindow.getPosition();
+  const {x, y} = placement.savedPosition(mainWindow.getBounds(), petLayout);
   writeJsonAtomically(join(userDataPath, "position.json"), { x, y,
     ...(petLayout?{footX:x+petLayout.anchorX,footY:y+petLayout.anchorY}:{}) });
 }
@@ -627,6 +702,7 @@ function fitVisiblePosition():void {
 function showPet(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (process.env.PET_TEST_MODE === '1') return;
+  placement.reset(petLayout, movePet);
   const [currentX, currentY] = mainWindow.getPosition();
   const position = clampPosition(currentX, currentY);
   mainWindow.setPosition(position.x, position.y);
@@ -701,8 +777,10 @@ async function createTray(): Promise<void> {
       { label: presentationPolicy.transformation ? t('转身 · 华丽形态预览') : t('旋转变身（暂时停用）'), enabled:presentationPolicy.transformation, click: () => {if(presentationPolicy.transformation)mainWindow?.webContents.send('pet:transform');} },
       { type: "separator" },
       {label:t('勿扰模式'),type:'checkbox',checked:preferences.doNotDisturb,click:item=>{
-        preferences={...preferences,doNotDisturb:item.checked};writeJsonAtomically(preferencesPath,preferences);
-        for(const w of [mainWindow,settingsWindow,projectsWindow])w?.webContents.send('pet:preferences',preferences);sendProjects();
+        void savePreferences({doNotDisturb: item.checked}).catch(() => {
+          item.checked = preferences.doNotDisturb;
+          warnAboutSettings('设置未保存，请重试。');
+        });
       }},
       { type: "separator" },
       {
@@ -769,8 +847,9 @@ function createPetWindow(): void {
   void mainWindow.loadURL(rendererUrl());
   mainWindow.once("ready-to-show", showPet);
   mainWindow.on("move", () => {
-    if(petLayout&&mainWindow){const moved=mainWindow.getBounds();layoutAnchorWorld={x:moved.x+petLayout.anchorX,y:moved.y+petLayout.anchorY};}
     sendViewport();
+    if(placement.transient)return;
+    if(petLayout&&mainWindow){const moved=mainWindow.getBounds();layoutAnchorWorld={x:moved.x+petLayout.anchorX,y:moved.y+petLayout.anchorY};}
     clearTimeout(positionSaveTimer);
     positionSaveTimer = setTimeout(savePosition, 150);
   });
@@ -788,6 +867,11 @@ function startCursorTracking(): void {
   const timer=setInterval(()=>{
     if(!mainWindow||mainWindow.isDestroyed()||(!mainWindow.isVisible()&&process.env.PET_TEST_MODE!=='1')||preferences.model!=='flat-chibi')return;
     const cursor=screen.getCursorScreenPoint(),b=mainWindow.getBounds();
+    if(petLayout && (placement.transient || preferences.idleWanderRange || preferences.edgePeek)) {
+      placement.tick({bounds:b,cursor,layout:petLayout,preferences,
+        idle:petLayout.idle===true&&!layoutPositionTarget, interactive:!mouseIgnored||!!dragPosition,
+        displays:()=>screen.getAllDisplays(),move:movePet});
+    }
     const point={x:cursor.x-b.x,y:cursor.y-b.y};const signature=point.x+','+point.y;
     if(signature===last&&Date.now()-lastSent<500)return;
     last=signature;lastSent=Date.now();mainWindow.webContents.send('pet:cursor',point);
@@ -795,7 +879,51 @@ function startCursorTracking(): void {
   timer.unref();app.once('before-quit',()=>clearInterval(timer));
 }
 
+function savePreferences(patch: Partial<PetPreferences>): Promise<PetPreferences> {
+  const save = preferenceSaveQueue.catch(() => {}).then(async () => {
+    // A temporary pause after a failed load is not an opt-out. Never replace
+    // the unreadable file with defaults or purge a potentially valid recap.
+    if (!preferencesReadable) throw Error('Preferences could not be loaded. Repair preferences.json and restart Deskfolk.');
+    const next = normalizePreferences(patch);
+    const startupChanged = next.startWithCodex !== preferences.startWithCodex;
+    const followChanged = next.followAgent !== preferences.followAgent;
+    const recapChanged = next.dailyRecap !== preferences.dailyRecap;
+    // A previously locked recap must never reappear after opting back in.
+    if (recapChanged && next.dailyRecap) removeRecap();
+    try {
+      if (startupChanged) await syncCodexStartup(next.startWithCodex);
+      writeJsonAtomically(preferencesPath, next);
+    } catch (error) {
+      if (startupChanged) await syncCodexStartup(preferences.startWithCodex).catch(() =>
+        console.warn('Deskfolk could not restore the previous startup setting.'));
+      throw error;
+    }
+    preferences = next;
+    if (recapChanged) {
+      // Persist the opt-out before discarding either the live or saved totals.
+      recap = next.dailyRecap ? new ActivityRecap() : undefined;
+      if (recap) {
+        recap.sync(sessionActivities);
+        saveRecap();
+      } else clearDisabledRecap();
+    }
+    settingsWindow?.setTitle(APP_NAME + ' · ' + t('设置'));
+    projectsWindow?.setTitle(APP_NAME + ' · ' + t('当前项目'));
+    for (const w of [mainWindow, settingsWindow, projectsWindow]) w?.webContents.send('pet:preferences', preferences);
+    if (followChanged) {
+      mainWindow?.webContents.send('pet:activity', {...currentActivity(), replayed: true});
+      sendTool(true);
+      sendQuota();
+    }
+    sendProjects();
+    return preferences;
+  });
+  preferenceSaveQueue = save;
+  return save;
+}
+
 function registerIpc(): void {
+  registerFileDrop(() => mainWindow, () => resolveLocale(preferences.language,app.getLocale()));
   const quotaSender=(event:Electron.IpcMainInvokeEvent)=>[mainWindow,settingsWindow,projectsWindow].some(w=>w?.webContents===event.sender);
   ipcMain.handle('pet:get-quota',event=>quotaSender(event)?quotaSnapshot():unknownCodexQuota());
   ipcMain.handle('pet:refresh-quota',async event=>{
@@ -806,7 +934,8 @@ function registerIpc(): void {
   });
   ipcMain.handle('pet:renderer-ready',event=>{
     if(!mainWindow||mainWindow.isDestroyed()||event.sender!==mainWindow.webContents)return {ok:false,delivered:0};
-    const delivered=rendererEvents.makeReady(event=>shouldDeliverBufferedEvent(sessionActivities,event));
+    const delivered=rendererEvents.makeReady(event=>follows(preferences.followAgent,eventAgent(event.source))&&
+      shouldDeliverBufferedEvent(sessionActivities,event));
     sendTool(true);
     return {ok:true,delivered};
   });
@@ -815,12 +944,13 @@ function registerIpc(): void {
     if(!layout||!layout.visible)return;
     const values=[layout.width,layout.height,layout.anchorX,layout.anchorY,...Object.values(layout.visible)];
     if(values.some(v=>typeof v!=='number'||!Number.isFinite(v)||Math.abs(v)>2000)||layout.width<60||layout.height<60||layout.visible.width<=0||layout.visible.height<=0)return;
+    placement.restoreIfNeeded(petLayout,layout,movePet);
     const b=mainWindow.getBounds(),old=petLayout;
     if(JSON.stringify(layout)===JSON.stringify(petLayout)&&Math.abs(b.width-Math.ceil(layout.width))<1&&Math.abs(b.height-Math.ceil(layout.height))<1)return;
     petLayout=layout;
     if(old&&old.width===layout.width&&old.height===layout.height&&old.anchorX===layout.anchorX&&old.anchorY===layout.anchorY&&b.width===Math.ceil(layout.width)&&b.height===Math.ceil(layout.height)){
       const grew=layout.visible.x<old.visible.x-1||layout.visible.y<old.visible.y-1||layout.visible.x+layout.visible.width>old.visible.x+old.visible.width+1||layout.visible.y+layout.visible.height>old.visible.y+old.visible.height+1;
-      if(grew||(!old.overlay&&layout.overlay))fitVisiblePosition();
+      if(!placement.transient&&(grew||(!old.overlay&&layout.overlay)))fitVisiblePosition();
       return;
     }
     // Keep the world-space foot anchor across a round trip of canvas sizes.
@@ -854,26 +984,7 @@ function registerIpc(): void {
     if(![mainWindow,settingsWindow,projectsWindow].some(w=>w?.webContents===event.sender))throw Error('Unknown window');
     return currentProjects();
   });
-  ipcMain.handle("pet:save-preferences", (_event, patch: Partial<PetPreferences>) => {
-    const save=preferenceSaveQueue.catch(()=>{}).then(async()=>{
-      const next=normalizePreferences(patch);
-      if(next.startWithCodex!==preferences.startWithCodex)await syncCodexStartup(next.startWithCodex);
-      const followChanged=next.followAgent!==preferences.followAgent;
-      preferences = normalizePreferences(patch);
-      writeJsonAtomically(preferencesPath, preferences);
-      settingsWindow?.setTitle(`${APP_NAME} · ${t('设置')}`);
-      projectsWindow?.setTitle(`${APP_NAME} · ${t('当前项目')}`);
-      for(const w of [mainWindow,settingsWindow,projectsWindow])w?.webContents.send('pet:preferences',preferences);
-      if(followChanged){
-        mainWindow?.webContents.send('pet:activity',{...currentActivity(),replayed:true});
-        sendTool(true);sendQuota();
-      }
-      sendProjects();
-      return preferences;
-    });
-    preferenceSaveQueue=save;
-    return save;
-  });
+  ipcMain.handle('pet:save-preferences', (_event, patch: Partial<PetPreferences>) => savePreferences(patch));
   ipcMain.handle("pet:mark-read", (_event, id: string) => {
     history = history.map((event) => event.id === id ? { ...event, read: true } : event);
     writeJsonAtomically(historyPath, history);
@@ -896,12 +1007,17 @@ function registerIpc(): void {
     if (event) acceptEvent(event);
   });
   ipcMain.on("pet:open-settings", openSettings);
-  ipcMain.handle('pet:open-codex', event => {
-    if(![mainWindow,settingsWindow,projectsWindow].some(w=>w?.webContents===event.sender)) return {ok:false};
-    const reminder=history.find(item=>!item.read&&isQuestionReminder(item));
-    if(reminder?.source==='claude-code')return {ok:false,error:'请回到 Claude Code 窗口处理。'};
-    if(reminder?.source==='deepseek-harness')return {ok:false,error:'请回到 DeepSeek Harness 窗口处理。'};
-    return activateCodex();
+  ipcMain.on('pet:open-projects', event => {
+    if (event.sender===mainWindow?.webContents || event.sender===settingsWindow?.webContents) openProjects();
+  });
+  ipcMain.handle('pet:open-codex', (event, id?:unknown) => {
+    if(!quotaSender(event))return {ok:false};
+    if(id===undefined)return activateCodex();
+    if(!isCodexSessionId(id) || !follows(preferences.followAgent,'codex'))return {ok:false};
+    const pending = history.some(item => item.source==='codex-log'&&item.sessionId===id&&
+      isQuestionReminder(item)&&shouldDeliverBufferedEvent(sessionActivities,item));
+    if(!pending&&!currentProjects().projects.some(project=>project.codexSessionId===id))return {ok:false};
+    return activateCodex(id);
   });
   // The pet's own board and buttons can send the user straight to DSH; Codex
   // keeps its own entry point unchanged.
@@ -936,6 +1052,7 @@ function registerIpc(): void {
     const origin = dragPosition ?? { x, y };
     const requested = { x: origin.x + dx, y: origin.y + dy };
     const next = clampPosition(requested.x, requested.y);
+    placement.drag(next,petLayout,preferences.edgePeek,()=>screen.getAllDisplays());
     // Accumulate the logical target: getPosition() can round a DIP down during
     // native/physical conversion. Re-reading it each move makes slow drags stick.
     // Discard movement beyond a display edge to allow immediate reversal.
@@ -954,10 +1071,14 @@ if (!hasLock) {
   app.on("second-instance", showPet);
   void app.whenReady().then(async () => {
     mkdirSync(userDataPath, { recursive: true });
-    loadPreferences();
+    preferencesReadable = loadPreferences();
+    powerMonitor.on('suspend', () => { recap?.suspend(); saveRecap(); });
+    powerMonitor.on('resume', () => { recap?.resume(); sendProjects(); });
+    recapTimer=setInterval(saveRecap,30_000);
+    recapTimer.unref();
     // The Claude Code SessionStart hook reads this to start the installed pet.
     if(app.isPackaged&&!process.env.PET_TEST_MODE)writeJsonAtomically(join(userDataPath,'launch.json'),{exe:process.execPath});
-    await syncCodexStartup(preferences.startWithCodex).catch((error:unknown)=>console.warn('Deskfolk could not register Codex startup. The setting can be retried.',(error as NodeJS.ErrnoException)?.code||'STARTUP_ERROR'));
+    if (preferencesReadable) await syncCodexStartup(preferences.startWithCodex).catch((error:unknown)=>console.warn('Deskfolk could not register Codex startup. The setting can be retried.',(error as NodeJS.ErrnoException)?.code||'STARTUP_ERROR'));
     registerIpc();
     const storedClaudeQuota=readJson<CodexQuotaSnapshot|null>(claudeQuotaPath,null);
     if(storedClaudeQuota?.source==='claude-code-statusline'&&storedClaudeQuota.status==='available')claudeQuota=storedClaudeQuota;
@@ -973,7 +1094,12 @@ if (!hasLock) {
     deepSeekLeaseTimer.unref();
     createPetWindow();
     if(!process.env.PET_TEST_MODE){
-      lifecycle=new CodexLifecycleObserver(join(process.env.CODEX_HOME||join(app.getPath('home'),'.codex'),'sessions'),acceptEvent);
+      lifecycle=new CodexLifecycleObserver(join(process.env.CODEX_HOME||join(app.getPath('home'),'.codex'),'sessions'),acceptEvent,()=>{
+        if (!follows(preferences.followAgent,'codex')) return;
+        sendTool();
+        sendProjects();
+        mainWindow?.webContents.send('pet:activity',currentActivity());
+      });
       for(const e of history)lifecycle.track(e.sessionId);
       for(const id of knownSessions)lifecycle.track(id);
       lifecycle.start();
@@ -990,6 +1116,8 @@ if (!hasLock) {
     lifecycle?.stop();
     quotaMonitor?.stop();
     clearInterval(deepSeekLeaseTimer);
+    clearInterval(recapTimer);
+    saveRecap();
     clearTimeout(toolTimer);
     clearTimeout(layoutPositionTimer);
     savePosition();

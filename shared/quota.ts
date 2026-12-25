@@ -103,10 +103,11 @@ export function parseCodexQuota(
     if ((window.windowDurationMins ?? window.window_minutes) !== 300) continue;
     const used = window.usedPercent ?? window.used_percent;
     const resets = window.resetsAt ?? window.resets_at;
-    if (!finite(used) || used < 0 || used > 100 || !finite(resets) || resets <= 0) continue;
+    if (!finite(used) || used < 0 || !finite(resets) || resets <= 0) continue;
     const resetDate = new Date(resets * 1000);
     if (!Number.isFinite(resetDate.getTime())) continue;
-    const remaining = Math.round((100 - used) * 10) / 10;
+    // Codex's RateLimitWindow allows usage above 100% after a request crosses the limit.
+    const remaining = Math.round(Math.max(0, 100 - used) * 10) / 10;
     return currentCodexQuota({status: 'available', remainingPercent: remaining, usedPercent: used,
       observedAt, resetsAt: resetDate.toISOString(), source, label: `${prefix}${remaining}%`}, now);
   }

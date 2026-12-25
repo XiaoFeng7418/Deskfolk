@@ -1,0 +1,22 @@
+#pet-root.file-drop-ready .character-mount {
+  filter: drop-shadow(0 0 3px #fff) drop-shadow(0 0 6px #41946e);
+}
+
+#pet-root .file-drop-hint {
+  position: absolute;
+  z-index: 22;
+  left: calc(var(--safe-left, 0px) + var(--safe-width, 100%) / 2);
+  bottom: calc(16px * var(--ui-scale, 1));
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(var(--safe-width, 100%) - 8px);
+  pointer-events: none;
+  text-align: center;
+  font: 600 calc(14px * var(--ui-scale, 1))/1.35 'ChillRoundF', 'Segoe UI', sans-serif;
+  color: #fffef7;
+  background: #2c5944;
+  border: 1px solid #d3efdc;
+  border-radius: 16px;
+  box-shadow: 0 2px 6px #143b2f33;
+  padding: calc(6px * var(--ui-scale, 1)) calc(12px * var(--ui-scale, 1));
+}

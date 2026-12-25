@@ -10,6 +10,7 @@ test('client validates the rotating local bridge and never accepts arbitrary rem
   });
   assert.equal(await run({ port: 12345, token, host: 'https://untrusted.test' }), true);
   assert.equal(seen[0].url, 'http://127.0.0.1:12345/deepseek-harness');
+  assert.equal(seen[0].options.redirect, 'error');
   assert.equal(seen[0].options.headers.authorization, 'Bearer ' + token);
   for (const invalid of [{port:0,token},{port:65536,token},{port:12345,token:'bad'}]) assert.equal(await run(invalid), false);
   assert.equal(seen.length, 1);

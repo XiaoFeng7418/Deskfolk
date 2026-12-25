@@ -27,6 +27,18 @@ test('native token_count uses actual percentage and can find the 300 minute seco
   assert.equal(parsed.source, 'codex-log');
 });
 
+test('a Codex overage is a zero remaining allowance, even if other usage details are present', () => {
+  const parsed = parseCodexQuota({result: {
+    rateLimitsByLimitId: null,
+    rateLimits: {limitId: 'codex', primary: {...window, usedPercent: 102.5},
+      individualLimit: {remainingPercent: 85}, normalModelSlug: null},
+    ordinaryUsageAllowed: null, rateLimitResetCredits: {availableCount: 1},
+  }}, 'codex-app-server', observed, now)!;
+  assert.equal(parsed.remainingPercent, 0);
+  assert.equal(parsed.usedPercent, 102.5);
+  assert.equal(parsed.label, '5小时剩余额度: 0%');
+});
+
 test('week-only, model-specific, malformed and unverified records never invent five-hour quota', () => {
   const invalid = [
     {primary: {...window, windowDurationMins: 10080}},
@@ -34,7 +46,9 @@ test('week-only, model-specific, malformed and unverified records never invent f
     {rateLimitsByLimitId: {codex_other: {primary: window}}},
     {primary: {...window, usedPercent: '47'}},
     {primary: {...window, usedPercent: -1}},
-    {primary: {...window, usedPercent: 101}},
+    {primary: {...window, usedPercent: Infinity}},
+    {rateLimits: {primary: window}, rateLimitsByLimitId: {codex: {primary: null, secondary: null}}},
+    {limit_id: 'codex', primary: null, secondary: null, individual_limit: {remaining_percent: 65}},
     {primary: {...window, resetsAt: null}},
     {type: 'response_item', payload: {type: 'token_count', rate_limits: {primary: window}}},
   ];

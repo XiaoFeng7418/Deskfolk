@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {projectDashboard} from './project-dashboard.ts';
+import {isCodexSessionId, projectDashboard} from './project-dashboard.ts';
+import {updateSessionActivities} from './activity.ts';
 import type {PetEvent,PetPreferences} from './types';
 import type {SessionActivities} from './activity.ts';
 const preferences:PetPreferences={language:'system',model:'flat-chibi',outfit:'uniform',scale:1,idleDance:true,reducedMotion:false,bubbleSeconds:8,startWithCodex:false,startWithClaudeCode:false,startWithDeepSeekHarness:false,followAgent:'all',doNotDisturb:false,notificationsEnabled:true,easterEggsEnabled:true};
@@ -35,4 +36,100 @@ test('internal native snapshots stay out of recent events and do not imply appro
  const data=projectDashboard({a:worker('a')},[snapshot,approval],options);
  assert.equal(data.recentEvents.some(e=>e.id==='snapshot'),false);
  assert.equal(data.approvalSupport,'native-questions-only');assert.equal(data.pendingRequestCount,0);
+});
+
+const first = '00000000-0000-7000-8000-000000000001';
+const second = '00000000-0000-7000-8000-000000000002';
+const third = '00000000-0000-7000-8000-000000000003';
+test('thread links select a pending question, then active work, then the most recent native turn', () => {
+  const sessions: SessionActivities = {
+    [third]: {...worker(third), phase: 'idle', updatedAt: '2026-10-06T00:05:00Z'},
+    [second]: {...worker(second), updatedAt: '2026-10-06T00:04:00Z'},
+    [first]: {...worker(first), phase: 'asking', pendingInputIds: ['q']},
+    child: {...worker('00000000-0000-7000-8000-000000000004'), isSubagent: true,
+      phase: 'asking', pendingInputIds: ['q'], updatedAt: '2026-10-06T00:06:00Z'},
+  };
+  const selected = () => projectDashboard(sessions, [], options).projects[0].codexSessionId;
+  assert.equal(selected(), first);
+  sessions[first].resolvedInputIds = ['q'];
+  assert.equal(selected(), second);
+  sessions[first].phase = 'working';
+  assert.equal(selected(), second);
+  sessions[second].phase = 'idle';
+  assert.equal(selected(), first);
+  sessions[first].phase = 'idle';
+  assert.equal(selected(), third);
+});
+
+test('only current native Codex turns with canonical local IDs can provide a target', () => {
+  for (const id of [null, undefined, '', first + '/settings', first + '?query', first + '\n',
+    'claude-code:' + first, 'deepseek-harness:' + first, 'codex://threads/' + first, 'invalid']) {
+    assert.equal(isCodexSessionId(id), false);
+  }
+  const start: PetEvent = {id: 'begin', type: 'work_started', sessionId: first, turnId: 't',
+    source: 'hook', createdAt: time, read: false};
+  const hooked = updateSessionActivities({}, start);
+  assert.equal(projectDashboard(hooked, [], options).projects[0].codexSessionId, undefined);
+  const native = updateSessionActivities(hooked, {...start, source: 'codex-log'});
+  assert.equal(projectDashboard(native, [], options).projects[0].codexSessionId, first);
+  native[first].turnId = 'stale';
+  assert.equal(projectDashboard(native, [], options).projects[0].codexSessionId, undefined);
+  const others = {a: worker('deepseek-harness:' + first), b: worker('claude-code:' + second)};
+  assert.equal(projectDashboard(others, [], options).projects[0].codexSessionId, undefined);
+});
+
+test('a follow filter keeps the recap, session links, events and Codex signals in scope', () => {
+  const dsh = 'deepseek-harness:d';
+  const sessions = {[first]: worker(first, 'one'), [dsh]: worker(dsh, 'two')};
+  const event: PetEvent = {id: 'c', source: 'codex-log', type: 'work_started', sessionId: first, createdAt: time, read: false};
+  const history: PetEvent[] = [event, {...event, id: 'd', source: 'deepseek-harness', sessionId: dsh}];
+  const recap = {workingMs: 120_000, completedTurns: 4, projectCount: 1};
+  const codexSignals = {activeSubagentCount: 3, thinking: true, compactedAt: time};
+  const codex = projectDashboard(sessions, history, {...options, recap, codexSignals,
+    preferences: {...preferences, followAgent: 'codex'}});
+  assert.deepEqual(codex.recap, recap);
+  assert.deepEqual(codex.codexSignals, codexSignals);
+  assert.equal(codex.workingProjectCount, 1);
+  assert.deepEqual(codex.projects.map(project => project.codexSessionId), [first]);
+  assert.deepEqual(codex.recentEvents.map(e => e.id), ['c']);
+  const deepseek = projectDashboard(sessions, history, {...options, codexSignals,
+    preferences: {...preferences, followAgent: 'deepseek'}});
+  assert.equal(deepseek.codexSignals, undefined);
+  assert.equal(deepseek.recap, undefined);
+  assert.equal(deepseek.projects.length, 1);
+  assert.equal(deepseek.projects[0].codexSessionId, undefined);
+  assert.deepEqual(deepseek.recentEvents.map(e => e.id), ['d']);
+});
+
+test('only live Harness children appear in the separate subagent count', () => {
+  const child = {...worker('deepseek-harness:child'), isSubagent: true};
+  const sessions: SessionActivities = {
+    child, idle: {...child, sessionId: 'deepseek-harness:done', phase: 'idle'},
+    ended: {...child, sessionId: 'deepseek-harness:ended', terminal: true},
+    codex: {...child, sessionId: first},
+  };
+  const all = projectDashboard(sessions, [], options);
+  assert.equal(all.deepSeekSubagentCount, 1);
+  assert.equal(all.workingProjectCount, 0);
+  assert.equal(all.projects.length, 0);
+  const codex = projectDashboard(sessions, [], {...options, preferences: {...preferences, followAgent: 'codex'}});
+  assert.equal(codex.deepSeekSubagentCount, 0);
+});
+
+test('a Harness approval counts as one request and stops outranking input once answered', () => {
+  const id = 'deepseek-harness:work';
+  const sessions: SessionActivities = {[id]: {...worker(id), phase: 'asking',
+    pendingInputIds: ['permission', 'question'], pendingApprovalIds: ['permission', 'stale']}};
+  const event: PetEvent = {id: 'request', source: 'deepseek-harness', type: 'needs_input', sessionId: id,
+    nativeCallId: 'permission', nativeQuestion: true, nativeApproval: true, createdAt: time, read: false};
+  const active = projectDashboard(sessions, [event], options);
+  assert.equal(active.projects[0].state, 'approval');
+  assert.equal(active.recentEvents[0].label, '等待授权');
+  assert.equal(active.pendingRequestCount, 2);
+  sessions[id].resolvedInputIds = ['permission'];
+  const answered = projectDashboard(sessions, [], options);
+  assert.equal(answered.projects[0].state, 'asking');
+  assert.equal(answered.pendingRequestCount, 1);
+  const codex = projectDashboard({[first]: {...sessions[id], sessionId: first, resolvedInputIds: []}}, [], options);
+  assert.equal(codex.projects[0].state, 'asking');
 });

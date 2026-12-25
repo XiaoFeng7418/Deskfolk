@@ -71,9 +71,9 @@ export async function ensurePetRunning({
 } = {}) {
   const dir = dataDir(env);
   const preferences = (await readJson(join(dir, 'preferences.json'))) ?? {};
-  // 用户在设置里关掉开关，或把桌宠固定成只跟随 Codex 时，不要替 Harness 拉起。
+  // 用户关掉开关或指定只跟随其他助手时，Harness 不启动桌宠。
   if (preferences.startWithDeepSeekHarness === false) return 'disabled';
-  if (preferences.followAgent === 'codex') return 'disabled';
+  if (preferences.followAgent === 'codex' || preferences.followAgent === 'claude') return 'disabled';
 
   const exe = await findExecutable({ env, exists });
   if (!exe) return 'missing';

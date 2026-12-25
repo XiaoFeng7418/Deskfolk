@@ -104,7 +104,7 @@ export function inspectSetupTarget(plan) {
     throw new Error('The selected directory does not contain a Harness profile manifest')
   }
   if (plan.operation === 'install') {
-    for (const file of ['package.json', 'cordis.patch.yml', 'plugin.mjs', 'bridge-client.mjs']) {
+    for (const file of ['package.json', 'cordis.patch.yml', 'plugin.mjs', 'bridge-client.mjs', 'launch-pet.mjs']) {
       if (!existsSync(path.join(plan.pluginDirectory, file))) throw new Error(`Plugin bundle is incomplete: ${file}`)
     }
   }

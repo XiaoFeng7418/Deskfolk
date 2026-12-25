@@ -44,8 +44,10 @@ export interface DeepSeekHarnessEventInput {
   project?: string;
   isSubagent?: boolean;
   nativeQuestion?: boolean;
+  nativeApproval?: boolean;
   nativeCallId?: string;
   nativePendingInputIds?: string[];
+  nativePendingApprovalIds?: string[];
   nativeTurnTerminal?: boolean;
   outcome?: CompletionOutcome;
   message?: string;
@@ -196,7 +198,9 @@ export class DeepSeekHarnessAdapter {
       .update(JSON.stringify([p.sessionId, p.streamId, p.sequence, type, callId])).digest('hex');
     const out: DeepSeekHarnessEventInput[] = [];
     const sync = (replayed = true) => out.push({ ...base(), id: id('sync'), type: 'input_sync',
-      nativePendingInputIds: [...state!.pending.keys()], nativeTurnTerminal: state!.terminal,
+      nativePendingInputIds: [...state!.pending.keys()],
+      nativePendingApprovalIds: [...state!.pending].flatMap(([id, kind]) => kind === 'approval' ? [id] : []),
+      nativeTurnTerminal: state!.terminal,
       outcome: state!.outcome, replayed });
     const start = (replayed: boolean) => out.push({ ...base(), id: id('start'), type: 'work_started', replayed });
     const resolve = (callId: string) => {
@@ -237,7 +241,7 @@ export class DeepSeekHarnessAdapter {
         // terminal flag so its eventual reply restores idle rather than work.
         state.pending.set(p.callId!, p.kind!);
         out.push({ ...base(), id: id('ask', p.callId), type: 'needs_input', nativeQuestion: true,
-          nativeCallId: p.callId, message: p.kind === 'approval'
+          nativeCallId: p.callId, nativeApproval: p.kind === 'approval', message: p.kind === 'approval'
             ? 'DeepSeek Harness 需要你确认权限' : 'DeepSeek Harness 在等你回答' });
         break;
       }
@@ -276,7 +280,7 @@ export class DeepSeekHarnessAdapter {
         .update(JSON.stringify([sessionId, state.streamId, state.sequence])).digest('hex'),
       type: 'input_sync', sessionId, turnId: `turn:${state.turn}`, projectPath: state.cwd,
       project: deepSeekProjectName(state.cwd), isSubagent: state.isSubagent || undefined,
-      nativePendingInputIds: [], nativeTurnTerminal: true, outcome: 'interrupted', replayed: true });
+      nativePendingInputIds: [], nativePendingApprovalIds: [], nativeTurnTerminal: true, outcome: 'interrupted', replayed: true });
     }
     return out;
   }

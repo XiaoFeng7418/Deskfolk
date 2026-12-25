@@ -1,20 +1,36 @@
 import {spawn} from 'node:child_process';
-import {existsSync} from 'node:fs';
 import {open, readdir, stat} from 'node:fs/promises';
-import {delimiter, join} from 'node:path';
+import {delimiter, isAbsolute, join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {currentCodexQuota, parseCodexQuota, unknownCodexQuota} from '../shared/quota.ts';
 import type {CodexQuotaSnapshot} from '../shared/quota.ts';
 
+const isFile = async (file: string) => (await stat(file).catch(() => undefined))?.isFile() === true;
+
 /** Locate the official CLI without reading auth/config or invoking a shell command. */
-export async function resolveCodexQuotaExecutable(): Promise<string | undefined> {
-  for (const directory of (process.env.PATH ?? '').split(delimiter)) {
-    if (!directory) continue;
-    const executable = join(directory.replace(/^"|"$/g, ''), process.platform === 'win32' ? 'codex.exe' : 'codex');
-    if (existsSync(executable)) return executable;
+export async function resolveCodexQuotaExecutable(env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
+  for (const entry of (env.PATH ?? '').split(delimiter)) {
+    const directory = entry.replace(/^"|"$/g, '');
+    if (!isAbsolute(directory)) continue;
+    const executable = join(directory, process.platform === 'win32' ? 'codex.exe' : 'codex');
+    if (await isFile(executable)) return executable;
+    // Windows npm installs expose a .cmd shim. Resolve its native dependency
+    // directly, whether nested under the CLI or hoisted by npm.
+    if (process.platform !== 'win32' || !await isFile(join(directory, 'codex.cmd'))) continue;
+    const scope = join(directory, 'node_modules', '@openai');
+    const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
+    const platform = 'codex-win32-' + process.arch;
+    const cli = join(scope, 'codex');
+    for (const base of [join(cli, 'node_modules', '@openai', platform), join(scope, platform), cli]) {
+      // Older packages kept the binary under codex/ instead of bin/.
+      for (const folder of ['bin', 'codex']) {
+        const binary = join(base, 'vendor', arch + '-pc-windows-msvc', folder, 'codex.exe');
+        if (await isFile(binary)) return binary;
+      }
+    }
   }
-  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return undefined;
-  const directory = join(process.env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin');
+  if (process.platform !== 'win32' || !env.LOCALAPPDATA || !isAbsolute(env.LOCALAPPDATA)) return undefined;
+  const directory = join(env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin');
   const candidates = [] as {file: string; modified: number}[];
   for (const entry of await readdir(directory, {withFileTypes: true}).catch(() => [])) {
     if (!entry.isDirectory()) continue;
@@ -40,7 +56,7 @@ export async function readCodexAppServerQuota(home: string, timeoutMs = 3000): P
     const finish = (value: CodexQuotaSnapshot | null) => {
       if (settled) return;
       settled = true; clearTimeout(timer); lines.close();
-      child.stdin.end(); child.kill(); resolve(value);
+      child.stdin.end(); child.stdout.destroy(); child.kill(); resolve(value);
     };
     const timer = setTimeout(() => finish(null), timeoutMs);
     const send = (message: unknown) => {
@@ -54,10 +70,12 @@ export async function readCodexAppServerQuota(home: string, timeoutMs = 3000): P
       // Discard unrelated notifications and raw error text; expose quota fields only.
       if (line.length > 1024 * 1024) {finish(null); return;}
       let value: any; try {value = JSON.parse(line);} catch {return;}
+      if (!value || typeof value !== 'object' || value.method) return;
       if (value.id === 1) {
         if (value.error || !value.result) {finish(null); return;}
         send({method: 'initialized', params: {}});
-        send({method: 'account/rateLimits/read', id: 2});
+        // Skip the extra reset-credit request. The board only needs the window.
+        send({method: 'account/rateLimits/read', id: 2, params: {excludeResetCreditDetails: true}});
       } else if (value.id === 2) {
         finish(value.error ? null : parseCodexQuota(value, 'codex-app-server', new Date().toISOString()));
       }
@@ -66,6 +84,14 @@ export async function readCodexAppServerQuota(home: string, timeoutMs = 3000): P
       name: 'deskfolk_quota', title: 'Deskfolk quota monitor', version: '0.1.0',
     }}});
   });
+}
+
+const MAX_TAIL_BYTES = 2 * 1024 * 1024;
+interface LogCursor {
+  ino: number;
+  modified: number;
+  size: number;
+  nextLine: number;
 }
 
 export class CodexQuotaMonitor {
@@ -77,7 +103,7 @@ export class CodexQuotaMonitor {
   private stopped = false;
   private polling?: Promise<void>;
   private refreshing?: Promise<CodexQuotaSnapshot>;
-  private signatures = new Map<string, string>();
+  private cursors = new Map<string, LogCursor>();
   private files: string[] = [];
   private cataloguedAt = 0;
 
@@ -131,42 +157,47 @@ export class CodexQuotaMonitor {
     }
     const entries = await Promise.all(this.files.map(async file => {
       const info = await stat(file).catch(() => undefined);
-      return info ? {file, size: info.size, modified: info.mtimeMs} : null;
+      return info?.isFile() ? {file, ino: info.ino, size: info.size, modified: info.mtimeMs} : null;
     }));
     // Recent file time only schedules reads. The actual native timestamp decides freshness.
     const latest = entries.filter((entry): entry is NonNullable<typeof entry> => !!entry)
       .sort((a, b) => b.modified - a.modified).slice(0, 48);
     for (const entry of latest) {
       if (this.stopped) return;
-      const signature = `${entry.modified}:${entry.size}`;
-      if (this.signatures.get(entry.file) === signature) continue;
+      const cursor = this.cursors.get(entry.file);
+      const sameFile = cursor && cursor.ino === entry.ino;
+      if (sameFile && cursor.modified === entry.modified && cursor.size === entry.size) continue;
       const handle = await open(entry.file, 'r').catch(() => undefined);
       if (!handle) continue;
       try {
-        const size = Math.min(entry.size, 2 * 1024 * 1024), offset = entry.size - size;
+        // Read only appended bytes. Keep a byte offset for an unfinished line,
+        // never its text. Replacements and truncations start a fresh tail.
+        const next = sameFile && entry.size > cursor.size ? cursor.nextLine : 0;
+        const offset = Math.max(next, entry.size - MAX_TAIL_BYTES);
+        const size = entry.size - offset;
         const buffer = Buffer.alloc(size);
         const {bytesRead} = await handle.read(buffer, 0, size, offset);
+        if (bytesRead !== size) continue;
         const text = buffer.subarray(0, bytesRead).toString('utf8');
-        // A partial first/last JSONL line is simply retried once the file grows.
         for (const line of text.split('\n')) {
           if (!line.includes('"token_count"') || !line.includes('"rate_limits"')) continue;
           let event: any; try {event = JSON.parse(line);} catch {continue;}
-          if (typeof event.timestamp !== 'string') continue;
+          if (event?.type !== 'event_msg' || event.payload?.type !== 'token_count' || typeof event.timestamp !== 'string') continue;
           this.accept(parseCodexQuota(event, 'codex-log', event.timestamp));
         }
-        this.signatures.set(entry.file, signature);
+        this.cursors.set(entry.file, {...entry, nextLine: offset + buffer.lastIndexOf(10) + 1});
       } finally {await handle.close();}
     }
     const present = new Set(this.files);
-    for (const file of this.signatures.keys()) if (!present.has(file)) this.signatures.delete(file);
+    for (const file of this.cursors.keys()) if (!present.has(file)) this.cursors.delete(file);
   }
 
   /** On user request, refresh real service data within 3 s; fall back to recorded evidence. */
   refresh(): Promise<CodexQuotaSnapshot> {
     if (this.refreshing) return this.refreshing;
     const pending = (async () => {
-      await this.poll();
-      this.accept(await readCodexAppServerQuota(this.home).catch(() => null));
+      const [, live] = await Promise.all([this.poll(), readCodexAppServerQuota(this.home).catch(() => null)]);
+      this.accept(live);
       this.publish(); return this.snapshot();
     })().finally(() => {if (this.refreshing === pending) this.refreshing = undefined;});
     this.refreshing = pending; return pending;

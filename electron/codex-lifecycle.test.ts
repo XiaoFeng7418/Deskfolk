@@ -291,7 +291,9 @@ test('sidebar project assignments split a shared cwd and reconcile changes witho
  const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,projectA=id(100),projectB=id(200),file=join(home,'.codex-global-state.json');
  const metadata:any={'local-projects':{[projectA]:{id:projectA,rootPaths:['D:/Workspace']},[projectB]:{id:projectB,rootPaths:['D:/Workspace']}},
   'thread-project-assignments':{[id(1)]:{projectKind:'local',projectId:projectA},[id(2)]:{projectKind:'local',projectId:projectA},[id(3)]:{projectKind:'local',projectId:projectB}}};
- const save=()=>writeFile(file,JSON.stringify(metadata));
+ // NTFS may give two same-length writes exactly the same timestamp.
+ let revision=1;
+ const save=async()=>{await writeFile(file,JSON.stringify(metadata));await utimes(file,revision,revision);revision++;};
  const line=(type:string,payload:any)=>JSON.stringify({timestamp:'2026-10-02T08:00:00Z',type,payload})+'\n';
  let sessions:SessionActivities={};const events:any[]=[];
  const observer=new CodexLifecycleObserver(root,e=>{events.push(e);sessions=updateSessionActivities(sessions,e)});
@@ -345,12 +347,12 @@ const syncReply=(callId:string,index=0,turnId='current-turn')=>syncRecord('respo
  content:[{type:'input_text',text:'<send_user_message_question_reply>'+JSON.stringify([{
   questionItemId:JSON.stringify(['request_user_input_async',callId,index]),answer:'Fixture answer'
  }])+'</send_user_message_question_reply>'}],internal_chat_message_metadata_passthrough:{turn_id:turnId}});
-async function syncFixture(cached:any=undefined,source:any='vscode'){
+async function syncFixture(cached:any=undefined,source:any='vscode',onSignalsChanged?:()=>void){
  const root=await mkdtemp(join(tmpdir(),'pet-input-sync-')),id='00000000-0000-4000-8000-000000000001';
  const file=join(root,`rollout-${id}.jsonl`),events:any[]=[];
  let sessions:SessionActivities=cached?{[id]:{sessionId:id,turnId:'current-turn',nativeTurnId:'current-turn',
   phase:'asking',waitingFor:'input',pendingInputIds:['cached-call'],terminal:true,updatedAt:'2026-10-02T08:01:00Z',...cached}}:{};
- const observer=new CodexLifecycleObserver(root,e=>{events.push(e);sessions=updateSessionActivities(sessions,e)});
+ const observer=new CodexLifecycleObserver(root,e=>{events.push(e);sessions=updateSessionActivities(sessions,e)},onSignalsChanged);
  return {id,file,observer,events,state:()=>sessions[id],snapshots:()=>events.filter(e=>e.type==='input_sync'),
   write:(body:string)=>writeFile(file,syncRecord('session_meta',{id,cwd:'D:/Fixture',source})+body),
   append:async(body:string)=>{await appendFile(file,body);await observer.poll()},
@@ -481,5 +483,92 @@ test('explicitly tracked native subagents preserve identity in internal snapshot
   await f.write(syncStart()+syncCall('child-call')+syncOutput('child-call',{accepted:true}));await f.observer.poll();
   const snapshot=f.snapshots().at(-1);assert.equal(snapshot.isSubagent,true);assert.deepEqual(snapshot.nativePendingInputIds,['child-call']);
   assert.equal(shouldPresentLifecycleEvent(snapshot,true,Date.now()),false);assert.equal(shouldDeliverPetEvent(snapshot,dominantActivity({})),false);
+ }finally{await f.dispose()}
+});
+
+const itemRecord=(item:object,turn_id='current-turn',thread_id?:string)=>syncRecord('event_msg',{type:'item_completed',turn_id,thread_id,item});
+const childRecord=(agent_thread_id:string,kind:string,id:string,turn?:string)=>itemRecord({type:'SubAgentActivity',agent_thread_id,kind,id},turn);
+const noSignals={activeSubagentCount:0,thinking:false,compactedAt:null,tool:null};
+
+test('parent-only subagent counts survive replay, distinguish follow-ups from messages and reset per turn',async()=>{
+ let updates=0;
+ const f=await syncFixture(undefined,'vscode',()=>updates++);
+ try{
+  const count=()=>f.observer.getSignals().activeSubagentCount;
+  const started=childRecord('one','started','s1');
+  await f.write(syncRecord('event_msg',{type:'turn_started',turn_id:'current-turn'})+started+started+
+    childRecord('two','started','s2')+childRecord('three','started','s3','old-turn')+
+    itemRecord({type:'SubAgentActivity',agent_thread_id:'foreign',kind:'started'},'current-turn','other-session')+
+    itemRecord({type:'FileChange',status:'completed'})+itemRecord({type:'Reasoning'})+itemRecord({type:'ContextCompaction'}));
+  await f.observer.poll();assert.deepEqual(f.observer.getSignals(),{...noSignals,activeSubagentCount:2});
+  assert.equal(f.events.filter(e=>e.type==='work_started').length,1);
+  assert.equal(dominantActivity({[f.id]:f.state()}).workingProjectCount,1);
+  await f.observer.poll();assert.equal(updates,1);
+  await f.append(childRecord('one','completed','c1')+childRecord('two','interrupted','i2'));
+  assert.equal(count(),0);assert.equal(updates,2);
+  await f.append(childRecord('one','interacted','message')+started);assert.equal(count(),0);
+  await f.append(syncRecord('response_item',{type:'function_call',name:'followup_task',namespace:'collaboration',call_id:'resume'})+
+    childRecord('one','interacted','resume'));assert.equal(count(),1);
+  await f.append(syncStart('second'));assert.equal(count(),0);
+  await f.append(syncRecord('event_msg',{type:'sub_agent_activity',kind:'started',agent_thread_id:'legacy'}));assert.equal(count(),1);
+  await f.append(syncRecord('event_msg',{type:'turn_complete',turn_id:'second'})+childRecord('two','started','s4','second'));
+  assert.equal(count(),0);assert.equal(f.state().phase,'idle');
+ }finally{await f.dispose()}
+});
+
+test('Codex signals use completed items and expire during quiet polls without ending the task',async(t)=>{
+ let now=Date.now(),updates=0;t.mock.method(Date,'now',()=>now);
+ const f=await syncFixture(undefined,'vscode',()=>updates++);
+ try{
+  const signals=()=>f.observer.getSignals();
+  await f.write(syncStart());await f.observer.poll();
+  await f.append(itemRecord({type:'Reasoning',summary_text:['private text']}));assert.equal(signals().thinking,true);
+  await f.append(itemRecord({type:'CommandExecution',status:'completed',command:'private text'}));
+  assert.deepEqual(signals(),{...noSignals,tool:'type'});
+  await f.append(itemRecord({type:'FileChange',status:'failed',changes:['private text']})+itemRecord({type:'ContextCompaction'}));
+  assert.deepEqual(signals(),{...noSignals,tool:'write',compactedAt:'2026-10-02T08:00:00Z'});
+  now+=2400;await f.observer.poll();assert.equal(signals().tool,null);assert.equal(updates,4);
+  now+=1600;await f.observer.poll();assert.deepEqual(signals(),noSignals);assert.equal(updates,5);
+  assert.equal(f.state().phase,'working');
+  await f.append(syncRecord('response_item',{type:'function_call',name:'functions.exec_command',call_id:'cmd'})+
+    itemRecord({type:'CommandExecution',status:'declined'}));assert.deepEqual(signals(),noSignals);
+  await f.append(syncOutput('cmd',{payload:'private text'}));assert.equal(signals().tool,'type');
+  await f.append(syncRecord('event_msg',{type:'turn_aborted',turn_id:'current-turn',reason:'budget_limited'}));
+  assert.deepEqual(signals(),noSignals);assert.equal(f.state().terminalOutcome,'quota_exhausted');
+  assert.equal(JSON.stringify(f.events).includes('private text'),false);
+ }finally{await f.dispose()}
+});
+
+test('paginated and legacy async records yield one reminder and one exact resolution, including nested tools',async()=>{
+ const f=await syncFixture();
+ try{
+  const pending=(id:string)=>itemRecord({id,type:'AgentMessage',delivery:'async',questions:[{title:'Private question'}]});
+  const call=syncRecord('response_item',{type:'function_call',name:'message_user.request_user_input_async',call_id:'q',arguments:'{"questions":[{}]}'});
+  await f.write(syncStart());await f.observer.poll();
+  await f.append(call+pending('q')+syncOutput('q',{accepted:true})+pending('q')+call+pending('nested'));
+  assert.deepEqual(f.state().pendingInputIds,['nested','q']);
+  const reply=(id:string)=>'# Context from my IDE setup:\n\n## My request for Codex:\n<send_user_message_question_reply>'+JSON.stringify({
+    questionItemId:JSON.stringify(['request_user_input_async',id,0]),answer:'Private reply'
+  })+'</send_user_message_question_reply>';
+  await f.append(itemRecord({type:'UserMessage',content:[{type:'text',text:reply('q')}]})+syncReply('q')+pending('q')+call+syncOutput('q',{accepted:true}));
+  assert.deepEqual(f.state().pendingInputIds,['nested']);
+  await f.append(syncRecord('response_item',{type:'message',role:'user',content:[{type:'input_text',text:reply('nested')}]}));
+  assert.equal(f.state().phase,'working');
+  for(const type of ['needs_input','input_resolved'])assert.deepEqual(f.events.filter(e=>e.type===type).map(e=>e.nativeCallId),['q','nested']);
+  assert.equal(JSON.stringify(f.events).includes('Private'),false);
+ }finally{await f.dispose()}
+});
+
+test('split UTF-8 appends preserve sidebar paths and classify the next live event by byte offset',async()=>{
+ const f=await syncFixture();
+ try{
+  const context=Buffer.from(syncRecord('turn_context',{turn_id:'current-turn',cwd:'D:/测试目录'}));
+  const split=context.indexOf('测')+1;
+  await f.write(syncStart());await f.observer.poll();
+  await appendFile(f.file,context.subarray(0,split));await f.observer.poll();
+  assert.equal(f.state().projectPath,'d:/fixture');
+  await appendFile(f.file,context.subarray(split));await f.append(syncRecord('event_msg',{type:'turn_complete',turn_id:'current-turn'}));
+  assert.equal(f.state().projectPath,'d:/测试目录');
+  assert.equal(f.events.find(e=>e.type==='turn_ended')?.replayed,false);
  }finally{await f.dispose()}
 });

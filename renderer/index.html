@@ -18,6 +18,7 @@
           <button id="brief-button" class="answer-button" data-hitbox hidden data-i18n="看看晨报">看看晨报</button>
           <span class="thought-dots" aria-hidden="true"></span>
         </section>
+        <div id="agent-status" role="status" hidden></div>
         <div id="character-mount" class="character-mount"></div>
       </div>
     </main>
@@ -28,6 +29,7 @@
         <h1 data-i18n="桌宠设置">桌宠设置</h1>
         <p data-i18n="把通知和一点安静的陪伴，放在桌面角落。">把通知和一点安静的陪伴，放在桌面角落。</p>
       </header>
+      <p id="choice-error" class="language-error" role="alert" data-i18n="设置未保存，请重试。" hidden>设置未保存，请重试。</p>
       <section class="settings-section language-section" aria-labelledby="language-heading">
         <div class="section-heading"><div><h2 id="language-heading" data-i18n="语言">语言</h2><p data-i18n="立即应用，无需重启。">立即应用，无需重启。</p></div><span class="language-symbol" aria-hidden="true">A / 文</span></div>
         <div class="language-options" role="group" aria-labelledby="language-heading">
@@ -77,20 +79,30 @@
           <label class="toggle-row" for="dnd-toggle"><span><strong data-i18n="勿扰模式">勿扰模式</strong><small data-i18n="暂时隐藏气泡与提醒动作，工作状态仍会同步">暂时隐藏气泡与提醒动作，工作状态仍会同步</small></span><input id="dnd-toggle" type="checkbox" /></label>
           <label class="toggle-row" for="notifications-toggle"><span><strong data-i18n="消息提醒">消息提醒</strong><small data-i18n="关闭后不弹气泡或提醒动作，可从“当前项目”查看状态">关闭后不弹气泡或提醒动作，可从“当前项目”查看状态</small></span><input id="notifications-toggle" type="checkbox" checked /></label>
           <label class="toggle-row" for="easter-eggs-toggle"><span><strong data-i18n="彩蛋动作">彩蛋动作</strong><small data-i18n="闲置时允许触发吉他彩蛋与音乐">闲置时允许触发吉他彩蛋与音乐</small></span><input id="easter-eggs-toggle" type="checkbox" checked /></label>
+          <label class="toggle-row" for="recap-toggle"><span><strong data-i18n="今日小结">今日小结</strong><small data-i18n="在本机汇总今日项目、完成轮数和工作时长。关闭会清除小结。">在本机汇总今日项目、完成轮数和工作时长。关闭会清除小结。</small></span><input id="recap-toggle" type="checkbox" checked /></label>
+          <label class="toggle-row" for="wander-range">
+            <span><strong data-i18n="待机漫步范围">待机漫步范围</strong><small data-i18n="从原位向左右走动，工作时回到原位。减少动态效果时暂停。">从原位向左右走动，工作时回到原位。减少动态效果时暂停。</small></span>
+            <select id="wander-range">
+              <option value="0" data-i18n="已关闭">已关闭</option>
+              <option value="80">80 px</option><option value="160">160 px</option><option value="240">240 px</option>
+            </select>
+          </label>
+          <label class="toggle-row" for="edge-peek-toggle"><span><strong data-i18n="贴边探头">贴边探头</strong><small data-i18n="拖到屏幕两侧或底部后，闲时藏起一部分。拖回即可恢复。">拖到屏幕两侧或底部后，闲时藏起一部分。拖回即可恢复。</small></span><input id="edge-peek-toggle" type="checkbox" /></label>
           <label class="toggle-row" for="codex-start-toggle"><span><strong data-i18n="随 Codex 启动">随 Codex 启动</strong><small data-i18n="Codex 应用打开时自动启动桌宠">Codex 应用打开时自动启动桌宠</small><small id="startup-error" role="alert" hidden></small></span><input id="codex-start-toggle" type="checkbox" checked /></label>
           <label class="toggle-row" for="claude-start-toggle"><span><strong data-i18n="随 Claude Code 启动">随 Claude Code 启动</strong><small id="claude-start-hint">Claude Code 开新会话时自动启动桌宠</small></span><input id="claude-start-toggle" type="checkbox" checked /></label>
           <label class="toggle-row" for="dsh-start-toggle"><span><strong data-i18n="随 DeepSeek Harness 启动">随 DeepSeek Harness 启动</strong><small data-i18n="DeepSeek Harness 接入插件启动时自动启动桌宠">DeepSeek Harness 接入插件启动时自动启动桌宠</small></span><input id="dsh-start-toggle" type="checkbox" checked /></label>
           <label class="toggle-row"><span><strong data-i18n="旋转变身">旋转变身</strong><small data-i18n="暂时停用，当前使用 Q 版形态">暂时停用，当前使用 Q 版形态</small></span><input type="checkbox" disabled aria-label="旋转变身已停用" data-i18n-aria="旋转变身已停用" /></label>
           <label class="toggle-row" for="motion-toggle"><span><strong data-i18n="减少动态效果">减少动态效果</strong><small data-i18n="静态显示角色，保留通知动作">静态显示角色，保留通知动作</small></span><input id="motion-toggle" type="checkbox" /></label>
         </div>
+        <p id="companion-error" class="language-error" role="alert" data-i18n="设置未保存，请重试。" hidden>设置未保存，请重试。</p>
       </section>
       <section class="settings-section" aria-labelledby="try-heading">
         <div class="section-heading"><div><h2 id="try-heading" data-i18n="试试看">试试看</h2><p data-i18n="向本机桌宠发送通知预览。">向本机桌宠发送通知预览。</p></div></div>
         <div class="test-actions"><button id="test-stage" class="primary-button" data-i18n="阶段完成气泡">阶段完成气泡</button><button id="test-approval" class="secondary-button" data-i18n="询问气泡预览">询问气泡预览</button></div>
       </section>
       <section class="settings-section" aria-labelledby="shortcut-heading">
-        <div class="section-heading"><div><h2 id="shortcut-heading" data-i18n="快捷操作">快捷操作</h2><p data-i18n="直接从设置窗口打开 Codex 或 DeepSeek Harness。">直接从设置窗口打开 Codex 或 DeepSeek Harness。</p></div></div>
-        <div class="test-actions"><button id="open-codex" class="secondary-button" data-i18n="打开 Codex">打开 Codex</button><button id="open-dsh" class="primary-button" data-i18n="打开 DeepSeek Harness">打开 DeepSeek Harness</button></div>
+        <div class="section-heading"><div><h2 id="shortcut-heading" data-i18n="快捷操作">快捷操作</h2><p data-i18n="按住 Shift 单击桌宠查看项目，右键查看额度。拖入文件可确认路径并创建 Codex 草稿。">按住 Shift 单击桌宠查看项目，右键查看额度。拖入文件可确认路径并创建 Codex 草稿。</p></div></div>
+        <div class="test-actions"><button id="open-projects" class="secondary-button" data-i18n="当前项目">当前项目</button><button id="open-codex" class="secondary-button" data-i18n="打开 Codex">打开 Codex</button><button id="open-dsh" class="primary-button" data-i18n="打开 DeepSeek Harness">打开 DeepSeek Harness</button></div>
       </section>
       <section class="settings-section history-section" aria-labelledby="history-heading">
         <div class="section-heading"><div><h2 id="history-heading" data-i18n="最近通知">最近通知</h2><p data-i18n="只保留本机最近 20 条。">只保留本机最近 20 条。</p></div><span id="history-count" class="history-count">0 / 20</span></div>

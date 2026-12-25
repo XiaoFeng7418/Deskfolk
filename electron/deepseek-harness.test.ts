@@ -61,6 +61,7 @@ test('questions and permissions use independent native identities; a reply dismi
   r = consume(a.translate(raw('input/required', 3, { callId: 'a1', kind: 'approval' })), r.sessions);
   assert.equal(r.phase, 'asking');
   assert.equal(r.presented[0].nativeQuestion, true);
+  assert.equal(r.presented[0].nativeApproval, true);
   assert.match(r.presented[0].message!, /权限/);
   assert.deepEqual(a.translate(raw('input/resolved', 4, { callId: 'unknown' })), []);
   r = consume(a.translate(raw('input/resolved', 5, { callId: 'q1' })), r.sessions);
@@ -82,6 +83,26 @@ test('late older turn ends and replies never erase a newer reminder, even with h
   r = consume(a.translate(snapshot(4, { turn: 2, status: 'asking', pendingInputs: [{ id: 'current', kind: 'question' }] })), r.sessions);
   assert.equal(r.phase, 'asking');
   assert.deepEqual(r.sessions['deepseek-harness:' + S].pendingInputIds, ['current']);
+});
+
+test('a workspace move within one turn changes the local project without replaying work', () => {
+  const a = new DeepSeekHarnessAdapter();
+  let r = consume(a.translate(snapshot(1)));
+  r = consume(a.translate(snapshot(2, { cwd: 'D:/Work/Moved' })), r.sessions);
+  assert.equal(r.sessions['deepseek-harness:' + S].projectPath, 'd:/work/moved');
+  assert.equal(r.phase, 'working');
+  assert.deepEqual(r.presented, []);
+});
+
+test('recovery distinguishes a permission from a question even when both use native call IDs', () => {
+  const a = new DeepSeekHarnessAdapter();
+  const inputs = a.translate(snapshot(1, { status: 'asking', pendingInputs: [
+    { id: 'question', kind: 'question' }, { id: 'timeout:cua', kind: 'approval' },
+  ] }), 0);
+  const sync = inputs.find(input => input.type === 'input_sync')!;
+  assert.deepEqual(sync.nativePendingInputIds, ['question', 'timeout:cua']);
+  assert.deepEqual(sync.nativePendingApprovalIds, ['timeout:cua']);
+  assert.deepEqual(a.expire(DEEPSEEK_HARNESS_LEASE_MS + 1)[0].nativePendingApprovalIds, []);
 });
 
 test('pet restart snapshots restore working, asking and idle without replaying celebrations', () => {
@@ -160,6 +181,21 @@ test('new streams require snapshots and permanently retire older stream messages
   assert.deepEqual(a.translate(snapshot(999, { turn: 3 })), []);
   assert.deepEqual(a.translate(raw('input/required', 999, { turn: 2, callId: 'stale', kind: 'question' })), []);
   assert.deepEqual(a.translate(snapshot(1, { streamId: 'older-stream', turn: 1 })), []);
+});
+
+test('subagent snapshots and disposal release child activity independently from the parent', () => {
+  const a = new DeepSeekHarnessAdapter();
+  const child = { sessionId: 'child', origin: 'subagent' };
+  const childId = 'deepseek-harness:child';
+  let r = consume(a.translate(snapshot(1)));
+  r = consume(a.translate(snapshot(1, { ...child, turn: 0, turnComplete: true, status: 'idle' })), r.sessions);
+  assert.equal(r.sessions[childId].phase, 'idle');
+  r = consume(a.translate(raw('turn/start', 2, child)), r.sessions);
+  assert.equal(r.sessions[childId].phase, 'working');
+  r = consume(a.translate(raw('agent/disposed', 3, child)), r.sessions);
+  assert.equal(r.sessions[childId].phase, 'idle');
+  assert.equal(r.phase, 'working');
+  assert.deepEqual(r.presented, []);
 });
 
 test('lost heartbeat silently clears work and questions; a current snapshot restores them', () => {

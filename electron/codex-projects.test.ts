@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rename,rm,utimes,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {CodexProjectCatalog,parseCodexProjectAssignments} from './codex-projects.ts';
 
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
@@ -115,4 +116,80 @@ test('transient missing or damaged state preserves last verified IDs and retries
     await writeFile(file,JSON.stringify({'local-projects':fixture()['local-projects'],'thread-project-assignments':{}}));
     await utimes(file,4,4);await catalog.refresh();assert.equal(catalog.projectId(id(11)),undefined);
   }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('desktop SQLite projects take priority over stale JSON and follow live WAL changes',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'pet-project-sqlite-'));
+  const catalog=new CodexProjectCatalog(root),file=join(root,'.codex-global-state.sqlite');
+  const db=new DatabaseSync(file);
+  try{
+    await writeFile(join(root,'.codex-global-state.json'),JSON.stringify(fixture()));
+    db.exec('PRAGMA journal_mode=WAL; CREATE TABLE settings(scope TEXT, key TEXT, value TEXT, PRIMARY KEY(scope,key)) WITHOUT ROWID');
+    const put=db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?, ?)');
+    const values=fixture();
+    values['thread-project-assignments'][id(11)].projectId=id(2);
+    values['local-projects'][id(2)].name='  Project\u0000 B  ';
+    for(const [key,value] of Object.entries(values))put.run('global',key,JSON.stringify(value));
+    put.run('global','thread-project-membership-host-ids',JSON.stringify({[id(12)]:'remote'}));
+    put.run('other','local-projects','not json');
+    put.run('global','unrelated','not json');
+    const original=await readFile(file);
+    await catalog.refresh();
+    assert.equal(catalog.projectId(id(11)),`codex-local:${id(2)}`);
+    assert.equal(catalog.projectName(`codex-local:${id(2)}`),'Project B');
+    assert.equal(catalog.projectId(id(12)),undefined);
+    put.run('global','thread-project-assignments','{');
+    await catalog.refresh();
+    assert.equal(catalog.projectId(id(11)),`codex-local:${id(2)}`);
+    put.run('global','thread-project-assignments','{}');
+    await catalog.refresh();
+    assert.equal(catalog.projectId(id(11)),undefined);
+    assert.deepEqual(await readFile(file),original);
+  }finally{db.close();await rm(root,{recursive:true,force:true});}
+});
+
+test('unavailable SQLite falls back to legacy projects until desktop storage is ready',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'pet-project-sqlite-migration-'));
+  const catalog=new CodexProjectCatalog(root),file=join(root,'.codex-global-state.sqlite');
+  try{
+    await writeFile(join(root,'.codex-global-state.json'),JSON.stringify(fixture()));
+    await writeFile(file,'invalid database');
+    await catalog.refresh();
+    assert.equal(catalog.projectId(id(11)),`codex-local:${id(1)}`);
+    await rm(file);
+    const db=new DatabaseSync(file);
+    db.exec("CREATE TABLE settings(scope TEXT,key TEXT,value TEXT); INSERT INTO settings VALUES ('global','local-projects','{}')");
+    db.close();
+    await catalog.refresh();
+    assert.equal(catalog.projectId(id(11)),undefined);
+    await rm(file);
+    await catalog.refresh();
+    assert.equal(catalog.projectId(id(11)),undefined);
+  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('locked desktop state keeps the verified map, then sees same-size edits even with identical mtime',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'pet-project-sqlite-lock-'));
+  const catalog=new CodexProjectCatalog(root),file=join(root,'.codex-global-state.sqlite');
+  const db=new DatabaseSync(file);
+  try{
+    await writeFile(join(root,'.codex-global-state.json'),'{}');
+    db.exec('CREATE TABLE settings(scope TEXT,key TEXT,value TEXT,PRIMARY KEY(scope,key))');
+    const put=db.prepare('INSERT OR REPLACE INTO settings VALUES (?, ?, ?)');
+    const value=fixture();
+    for(const [key,section] of Object.entries(value))put.run('global',key,JSON.stringify(section));
+    await utimes(file,1,1);
+    await catalog.refresh();
+    assert.equal(catalog.projectId(id(11)),`codex-local:${id(1)}`);
+    db.exec('BEGIN EXCLUSIVE');
+    value['thread-project-assignments'][id(11)].projectId=id(2);
+    put.run('global','thread-project-assignments',JSON.stringify(value['thread-project-assignments']));
+    await utimes(file,2,2);
+    await catalog.refresh();
+    assert.equal(catalog.projectId(id(11)),`codex-local:${id(1)}`);
+    db.exec('COMMIT');
+    await utimes(file,1,1);
+    await catalog.refresh();
+    assert.equal(catalog.projectId(id(11)),`codex-local:${id(2)}`);
+  }finally{db.close();await rm(root,{recursive:true,force:true});}
 });

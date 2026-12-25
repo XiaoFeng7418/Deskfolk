@@ -671,3 +671,71 @@ test('Harness old-turn snapshots and completions cannot stop a newer native turn
   assert.deepEqual(updateSessionActivities(sessions,invalid),sessions);
  }
 });
+
+test('Harness child snapshots end the right child without importing its questions',()=>{
+ const start=harnessEvent('work_started','child',{isSubagent:true});
+ let sessions=updateSessionActivities({},start);
+ const sync=harnessEvent('input_sync','child',{isSubagent:true,nativePendingInputIds:['private-child-question'],nativeTurnTerminal:false});
+ sessions=updateSessionActivities(sessions,sync);
+ assert.equal(sessions[start.sessionId!].phase,'working');
+ assert.deepEqual(sessions[start.sessionId!].pendingInputIds,[]);
+ assert.equal(dominantActivity(sessions).phase,'idle');
+ sessions=updateSessionActivities(sessions,{...sync,nativeTurnTerminal:true});
+ assert.equal(sessions[start.sessionId!].phase,'idle');
+ assert.equal(sessions[start.sessionId!].isSubagent,true);
+ assert.deepEqual(updateSessionActivities(sessions,{...sync,turnId:'older'}),sessions);
+});
+
+test('a Harness workspace change remaps the live turn from the new snapshot',()=>{
+ const start=harnessEvent('work_started','active',{projectPath:'C:/before'});
+ const initial=updateSessionActivities({},start);
+ const sync=harnessEvent('input_sync','active',{projectPath:'D:/Now',nativePendingInputIds:[],nativeTurnTerminal:false});
+ const next=updateSessionActivities(initial,sync);
+ assert.equal(next[start.sessionId!].projectPath,'d:/now');
+ assert.equal(updateSessionActivities(next,{...sync,projectPath:undefined})[start.sessionId!].projectPath,'d:/now');
+});
+
+test('Harness approvals are a subset of live requests and retire individually',()=>{
+ const start=harnessEvent('work_started','active');
+ const approval=harnessEvent('needs_input','active',{nativeQuestion:true,nativeCallId:'confirm',nativeApproval:true});
+ const question={...approval,nativeCallId:'question',nativeApproval:false};
+ const key=start.sessionId!;
+ let state=updateSessionActivities(updateSessionActivities({},start),question);
+ state=updateSessionActivities(state,approval);
+ assert.equal(state[key].waitingFor,'approval');
+ assert.deepEqual(state[key].pendingApprovalIds,['confirm']);
+ state=sanitizeStoredActivities(state);
+ assert.equal(state[key].waitingFor,'approval');
+ state=updateSessionActivities(state,{...approval,type:'input_resolved'});
+ assert.equal(state[key].waitingFor,'input');
+ assert.deepEqual(state[key].pendingInputIds,['question']);
+ assert.deepEqual(state[key].pendingApprovalIds,[]);
+ const sync=harnessEvent('input_sync','active',{nativePendingInputIds:['question','a'],nativePendingApprovalIds:['a','ghost'],nativeTurnTerminal:false});
+ state=updateSessionActivities(state,sync);
+ assert.equal(state[key].waitingFor,'approval');
+ assert.deepEqual(state[key].pendingApprovalIds,['a']);
+ state=updateSessionActivities(state,{...sync,nativePendingInputIds:[],nativeTurnTerminal:true});
+ assert.equal(state[key].phase,'idle');
+ assert.deepEqual(state[key].pendingApprovalIds,[]);
+ const other=updateSessionActivities({},{...approval,sessionId:'plain',source:'codex-log'});
+ assert.equal(other.plain.waitingFor,'input');
+});
+
+test('an activity snapshot identifies the remaining requests even if another session is dominant', () => {
+  const first = event('needs_input', 'turn-a', 'one');
+  const second = event('needs_input', 'turn-b', 'two');
+  const approval = {...second, nativeCallId: 'approval', source: 'deepseek-harness' as const, nativeApproval: true};
+  let sessions = updateSessionActivities({}, first);
+  sessions = updateSessionActivities(sessions, second);
+  sessions = updateSessionActivities(sessions, approval);
+  const keys = () => dominantActivity(sessions).pendingRequests;
+  assert.equal(keys()?.length, 3);
+  sessions = updateSessionActivities(sessions, {...approval, type: 'input_resolved'});
+  assert.equal(dominantActivity(sessions).phase, 'asking');
+  assert.deepEqual(keys(), [
+    {sessionId: 'one', turnId: 'turn-a', callId: 'question'},
+    {sessionId: 'two', turnId: 'turn-b', callId: 'question'},
+  ]);
+  sessions = updateSessionActivities(sessions, {...second, type: 'input_sync', nativePendingInputIds: [], nativeTurnTerminal: false});
+  assert.deepEqual(keys(), [{sessionId: 'one', turnId: 'turn-a', callId: 'question'}]);
+});

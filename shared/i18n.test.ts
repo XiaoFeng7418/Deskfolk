@@ -90,3 +90,14 @@ test('dashboard translates status but preserves project identity and aggregates'
   assert.equal(en.projects[0].name,'中文项目');assert.equal(en.projects[0].key,zh.projects[0].key);
   assert.equal(en.projects[0].lastEventLabel,'Waiting for status');assert.equal(en.workingProjectCount,zh.workingProjectCount);
 });
+
+test('only verified Harness permissions use approval copy', () => {
+  const request=event('needs_input',{source:'deepseek-harness',sessionId:'deepseek-harness:s',turnId:'t',
+    nativeCallId:'call',nativeQuestion:true,nativeApproval:true});
+  assert.equal(eventMessage(request,'en').title,'Needs your approval');
+  assert.equal(eventMessage(request,'zh-CN').message,'请在 DSH 确认权限。');
+  assert.equal(eventVoiceMessage(request),'');
+  for (const other of [{...request,nativeCallId:undefined},{...request,source:'codex-log' as const}]) {
+    assert.notEqual(eventMessage(other,'en').title,'Needs your approval');
+  }
+});

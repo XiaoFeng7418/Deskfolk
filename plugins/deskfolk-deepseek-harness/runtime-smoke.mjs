@@ -8,23 +8,39 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as deskfolk from './plugin.mjs'
 
-const versions = {
-  '@deepseek-ai/cordis': '4.0.5',
-  '@deepseek-ai/dsh-session': '0.2.1-rc.2',
-  '@deepseek-ai/dsh-session-projection': '0.2.1-rc.2',
-}
+const runtimes = new Map([
+  ['0.2.1-rc.2', '4.0.5'],
+  ['0.3.0-rc.4', '4.2.1'],
+  ['0.3.0-rc.5', '4.2.1'],
+  ['0.4.0-alpha.1', '4.2.2-alpha.3'],
+])
 
 const help = `Exercise Deskfolk with the real, pinned Harness runtime in an isolated fixture.
 
   node plugins/deskfolk-deepseek-harness/runtime-smoke.mjs --runtime-dir .cache/harness-runtime-smoke
 
 The directory must contain the runtime's package.json and node_modules.
+Supported dsh versions: ${[...runtimes.keys()].join(', ')}.
 No Harness application, user profile, API key or model request is used.
 `
 
 export async function runRuntimeSmoke(runtimeDirectory) {
   const runtimeRoot = path.resolve(runtimeDirectory)
   const require = createRequire(path.join(runtimeRoot, 'package.json'))
+  const harness = require('@deepseek-ai/dsh-session/package.json').version
+  const cordis = runtimes.get(harness)
+  assert(cordis, `Unsupported smoke runtime: ${harness}`)
+  const splitStore = harness !== '0.2.1-rc.2'
+  const versions = {
+    '@deepseek-ai/cordis': cordis,
+    '@deepseek-ai/dsh-scope': harness,
+    '@deepseek-ai/dsh-session': harness,
+    '@deepseek-ai/dsh-session-projection': harness,
+    ...(splitStore && {
+      '@deepseek-ai/dsh-session-store': harness,
+      '@deepseek-ai/dsh-session-data-persisted': harness,
+    }),
+  }
   const modules = {}
   for (const [name, version] of Object.entries(versions)) {
     try {
@@ -36,7 +52,8 @@ export async function runRuntimeSmoke(runtimeDirectory) {
     }
   }
   const { Context } = modules['@deepseek-ai/cordis']
-  const { default: SessionStore } = modules['@deepseek-ai/dsh-session']
+  const { scopeTarget } = modules['@deepseek-ai/dsh-scope']
+  const { default: SessionStore } = modules[splitStore ? '@deepseek-ai/dsh-session-store' : '@deepseek-ai/dsh-session']
   const { default: SessionProjectionRegistry } = modules['@deepseek-ai/dsh-session-projection']
   const bodies = []
   const fixtureToken = 'f'.repeat(64)
@@ -69,14 +86,39 @@ export async function runRuntimeSmoke(runtimeDirectory) {
     await once(server, 'listening')
     directory = await mkdtemp(path.join(runtimeRoot, 'deskfolk-smoke-data-'))
     await writeFile(path.join(directory, 'bridge.json'), JSON.stringify({ port: server.address().port, token: fixtureToken }))
+    await writeFile(path.join(directory, 'preferences.json'), JSON.stringify({ startWithDeepSeekHarness: false }))
     process.env.PET_USER_DATA = directory
     ctx = new Context()
+    // The 0.3+ SessionData service keeps logs in memory when no storage backend is mounted.
+    if (splitStore) await ctx.plugin(modules['@deepseek-ai/dsh-session-data-persisted'].default)
     await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
+    // Mount a minimal workingDirectory projection with the event name used by each host.
+    const move = splitStore ? 'workspace-root/change' : 'working-directory/change'
+    const directorySchema = require('zod').string().nullable()
+    await ctx.sessionProjections.register({
+      key: 'workingDirectory', stateVersion: 1, stateSchema: directorySchema,
+      init: header => header.cwd ?? null,
+      apply: (state, event) => event.type === move ? event.data.cwd : state,
+      wire: { viewSchema: directorySchema, view: state => state },
+    })
     const agents = new Map()
     ctx.provide('agents', { get: id => agents.get(id), list: () => [...agents.values()] })
-    const session = ctx.sessions.create('runtime-smoke-main', { meta: { cwd: runtimeRoot } })
+    const id = 'runtime-smoke-main', meta = { cwd: runtimeRoot }
+    let session
+    if (splitStore) {
+      const header = modules['@deepseek-ai/dsh-session'].buildSessionHeader(id, meta)
+      const data = await ctx.sessionData.create(header)
+      ctx.effect(() => () => data.close(), 'smoke.closeSessionData')
+      session = ctx.sessions.prepare(data, { mode: 'create' })
+      await data.flush()
+      ctx.effect(() => ctx.sessions.enter(session), 'smoke.enterSession')
+      ctx.sessions.announce(session)
+    } else {
+      session = ctx.sessions.create(id, { meta })
+    }
     const agent = { id: session.id, session, status: 'idle' }
+    const target = scopeTarget(agent, agent)
     agents.set(agent.id, agent)
     const answer = { answers: [{ id: 'smoke', selected: ['OK'] }] }
     ctx.on('user-questions/request', async () => answer)
@@ -84,42 +126,56 @@ export async function runRuntimeSmoke(runtimeDirectory) {
     assert.equal(plugin.state, 2) // FiberState.ACTIVE is a type-only const enum.
     await waitFor(() => bodies.some(body => body.event === 'snapshot'))
 
+    await ctx.serial(target, 'agent/created', { agent, source: 'create' })
+    session.append(move, { cwd: directory })
     agent.status = 'running'
     session.append('turn/start', { turn: 1 })
-    ctx.emit('agent/status', { agent, status: 'running' })
+    ctx.emit(target, 'agent/status', { agent, status: 'running' })
     session.append('approval/asked', { id: 'approval-smoke', toolName: 'bash', callId: 'smoke-call' })
     session.append('approval/decided', { id: 'approval-smoke', outcome: 'allowed-once' })
     const result = { isError: false, value: 'opaque-private-result' }
-    const returned = await ctx.waterfall('tools/execute', {
+    const returned = await ctx.waterfall(target, 'tools/execute', {
       agent, callId: 'smoke-call', name: 'bash', arguments: { secret: 'PRIVATE_ARGUMENT' },
     }, () => Promise.resolve(result))
     assert.equal(returned, result)
     const request = { agent, questions: [{ id: 'smoke', question: 'PRIVATE_QUESTION' }], wait: { callId: 'smoke-question' } }
-    const answered = await ctx.waterfall('user-questions/request', request, () => {
+    const answered = await ctx.waterfall(target, 'user-questions/request', request, () => {
       throw new Error('The existing answerer should have claimed the request')
     })
     assert.equal(answered, answer)
+    if (splitStore) {
+      const permission = { agent, timeout: { id: 'cua' }, questions: [{
+        id: 'smoke', question: 'PRIVATE_PERMISSION', intent: { kind: 'approval', approve: 'OK', reject: 'Cancel' },
+      }] }
+      assert.equal(await ctx.waterfall(target, 'user-questions/request', permission, () => undefined), answer)
+    }
     const rejection = new Error('PRIVATE_TOOL_FAILURE')
-    await assert.rejects(ctx.waterfall('tools/execute', {
+    await assert.rejects(ctx.waterfall(target, 'tools/execute', {
       agent, callId: 'failed-call', name: 'edit',
     }, () => Promise.reject(rejection)), error => error === rejection)
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     agent.status = 'idle'
-    ctx.emit('agent/status', { agent, status: 'idle' })
+    ctx.emit(target, 'agent/status', { agent, status: 'idle' })
     await waitFor(() => bodies.some(body => body.event === 'agent/status' && body.status === 'idle' && body.turn === 1))
+    ctx.emit(target, 'agent/disposed', { agent })
+    await waitFor(() => bodies.some(body => body.event === 'agent/disposed'))
 
-    assert(bodies.some(body => body.event === 'input/required' && body.kind === 'approval'))
-    assert(bodies.some(body => body.event === 'input/resolved' && body.kind === 'approval'))
+    assert(bodies.some(body => body.event === 'turn/start' && body.cwd === directory))
+    for (const callId of splitStore ? ['approval:approval-smoke', 'timeout:cua'] : ['approval:approval-smoke']) {
+      for (const event of ['input/required', 'input/resolved']) {
+        assert(bodies.some(body => body.event === event && body.kind === 'approval' && body.callId === callId))
+      }
+    }
     assert(bodies.some(body => body.event === 'input/required' && body.kind === 'question'))
     assert(bodies.some(body => body.event === 'tool/call' && body.toolName === 'bash'))
     assert(bodies.some(body => body.event === 'turn/end' && body.reason === 'completed'))
     const encoded = JSON.stringify(bodies)
-    for (const forbidden of ['PRIVATE_ARGUMENT', 'PRIVATE_QUESTION', 'PRIVATE_TOOL_FAILURE', 'opaque-private-result']) {
+    for (const forbidden of ['PRIVATE_ARGUMENT', 'PRIVATE_QUESTION', 'PRIVATE_PERMISSION', 'PRIVATE_TOOL_FAILURE', 'opaque-private-result']) {
       assert(!encoded.includes(forbidden), 'Private fixture text reached the bridge')
     }
     await plugin.dispose()
     const countAfterDisposal = bodies.length
-    await ctx.waterfall('tools/execute', { agent, callId: 'after-dispose', name: 'bash' }, () => Promise.resolve(result))
+    await ctx.waterfall(target, 'tools/execute', { agent, callId: 'after-dispose', name: 'bash' }, () => Promise.resolve(result))
     await new Promise(resolve => setTimeout(resolve, 30))
     assert.equal(bodies.length, countAfterDisposal)
     if (serverFailure) throw serverFailure

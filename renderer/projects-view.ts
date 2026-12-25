@@ -76,7 +76,75 @@ function metric(label: string) {
   return { card, number };
 }
 
-function projectCard(project: DashboardProject): HTMLElement {
+function workingTime(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  if (locale() === 'en') {
+    if (!minutes) return `${seconds}s`;
+    return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+  }
+  if (!minutes) return `${seconds} 秒`;
+  return hours ? `${hours} 小时 ${minutes % 60} 分钟` : `${minutes} 分钟`;
+}
+
+function dailyRecap() {
+  const section = element('section', 'projects-recap');
+  section.hidden = true;
+  const heading = element('h2', 'projects-section-title');
+  const projects = element('span', '');
+  const turns = element('span', '');
+  const duration = element('span', '');
+  section.append(heading, projects, turns, duration);
+  function render(recap: ProjectDashboardData['recap']) {
+    section.hidden = !recap;
+    if (!recap) return;
+    const {projectCount, completedTurns, workingMs} = recap;
+    const en = locale() === 'en';
+    const empty = !projectCount && !completedTurns && !workingMs;
+    setText(heading, en ? 'Today' : '今日小结');
+    turns.hidden = duration.hidden = empty;
+    if (empty) {
+      setText(projects, en ? 'No activity yet today' : '今天还没有工作记录');
+      return;
+    }
+    setText(projects, en ? `${projectCount} ${projectCount === 1 ? 'project' : 'projects'}` : `${projectCount} 个项目`);
+    setText(turns, en ? `${completedTurns} ${completedTurns === 1 ? 'turn' : 'turns'} completed` : `已完成 ${completedTurns} 轮`);
+    setText(duration, en ? `${workingTime(workingMs)} active` : `工作 ${workingTime(workingMs)}`);
+    duration.title = en ? 'Excludes waiting time. Overlapping sessions count once.' : '不含等待时间，并行会话的工作时长只计算一次。';
+  }
+  return {section, render};
+}
+
+function subagentLabel(count: number) {
+  return locale() === 'en' ? count + (count === 1 ? ' active subagent' : ' active subagents') : count + ' 个子代理工作中';
+}
+
+/** These signals span projects. Keep them outside the cards. */
+function codexActivity() {
+  const section = element('section', 'projects-codex-activity');
+  section.hidden = true;
+  const subagents = element('span', '');
+  const thinking = element('span', 'projects-thinking');
+  const compaction = element('span', '');
+  section.append(element('h2', 'projects-section-title', 'Codex'), subagents, thinking, compaction);
+  function render(signals: ProjectDashboardData['codexSignals']) {
+    section.hidden = !signals;
+    if (!signals) return;
+    const en = locale() === 'en';
+    setText(subagents, subagentLabel(signals.activeSubagentCount));
+    thinking.hidden = !signals.thinking;
+    setText(thinking, en ? 'Thinking' : '正在思考');
+    compaction.hidden = !signals.compactedAt || !Number.isFinite(Date.parse(signals.compactedAt));
+    if (!compaction.hidden) {
+      const at = formatTime(signals.compactedAt);
+      setText(compaction, en ? 'Context compacted at ' + at : at + ' 已压缩上下文');
+    }
+  }
+  return {section, render};
+}
+
+function projectCard(project: DashboardProject, openThread: (id: string, button: HTMLButtonElement) => void): HTMLElement {
   const card = element('article', 'projects-card');
   card.dataset.projectKey = project.key;
   card.dataset.state = project.state;
@@ -95,7 +163,21 @@ function projectCard(project: DashboardProject): HTMLElement {
   const sessionCount = Math.max(0, project.sessionCount);
   const workingCount = Math.max(0, project.workingSessionCount);
   sessions.textContent = (sessionCount === 1 ? t('1 个会话') : t('{count} 个会话', {count: sessionCount})) + (workingCount ? t(' · {count} 个正在工作', {count: workingCount}) : '');
-  card.append(sessions);
+  const sessionRow = element('div', 'projects-session-row');
+  sessionRow.append(sessions);
+  const id = project.codexSessionId;
+  if (id) {
+    const label = locale() === 'en' ? 'Open in Codex' : '打开 Codex 会话';
+    const button = element('button', 'projects-link-button', label);
+    button.type = 'button';
+    button.setAttribute('aria-label', label + ' · ' + title.textContent);
+    button.title = locale() === 'en'
+      ? 'Opens the Codex session waiting for input, then an active session, then the latest one.'
+      : '优先打开等回答的 Codex 会话，其次是工作中的会话，最后是最近的会话。';
+    button.addEventListener('click', () => openThread(id, button));
+    sessionRow.append(button);
+  }
+  card.append(sessionRow);
   const footer = element('div', 'projects-card-footer');
   footer.append(element('span', 'projects-last-event', project.lastEventLabel || t('暂无状态事件')));
   const time = element('time', 'projects-time', formatTime(project.lastEventAt, true));
@@ -141,6 +223,12 @@ export async function setupProjectsView(): Promise<void> {
   const pending = metric('待处理提醒');
   const total = metric('已发现的项目');
   overview.append(working.card, pending.card, total.card);
+  const recap = dailyRecap();
+  const signals = codexActivity();
+  const harness = element('section', 'projects-harness-activity');
+  const children = element('span', '');
+  harness.hidden = true;
+  harness.append(element('h2', 'projects-section-title', 'DeepSeek Harness'), children);
 
   const projectsSection = element('section', 'projects-section');
   const projectHeading = element('div', 'projects-section-heading');
@@ -180,7 +268,7 @@ export async function setupProjectsView(): Promise<void> {
   settings.type = 'button';
   settings.addEventListener('click', () => window.petBridge.openSettings());
   footer.append(snapshot, settings);
-  main.append(header, status, overview, projectsSection, monitoring, eventsSection, footer);
+  main.append(header, status, overview, recap.section, signals.section, harness, projectsSection, monitoring, eventsSection, footer);
   document.body.append(main);
 
   let lastSnapshotTime = -Infinity;
@@ -188,6 +276,29 @@ export async function setupProjectsView(): Promise<void> {
   let eventSignature: string | undefined;
   let hasSnapshot = false;
   let disposed = false;
+
+  const openCodexWindow = async (id: string | undefined, button: HTMLButtonElement) => {
+    if (openCodex.disabled || disposed) return;
+    openCodex.disabled = button.disabled = true;
+    setText(status, t('正在打开 Codex……'));
+    try {
+      const result = await window.petBridge.openCodex(id);
+      if (disposed) return;
+      if (id && (!result.ok || !result.targeted)) {
+        const en = locale() === 'en';
+        const message = result.ok
+          ? (en ? 'Codex opened. Select the session manually.' : '已打开 Codex，请手动选择会话。')
+          : (en ? 'Could not open this session. Refresh and try again.' : '无法打开此会话，请刷新后重试。');
+        setText(status, message);
+      } else {
+        setText(status, result.ok ? '' : t('没有找到 Codex 窗口，请先启动 Codex。'));
+      }
+    } catch {
+      if (!disposed) setText(status, t('暂时无法打开 Codex。请在任务栏中打开。'));
+    } finally {
+      if (!disposed) openCodex.disabled = button.disabled = false;
+    }
+  };
 
   const render = (data: ProjectDashboardData) => {
     if (disposed) return;
@@ -205,11 +316,16 @@ export async function setupProjectsView(): Promise<void> {
     hasSnapshot = true;
     openCodex.hidden = !['all','codex'].includes(data.preferences.followAgent);
     openDsh.hidden = !['all','deepseek'].includes(data.preferences.followAgent);
+    monitoring.hidden = openCodex.hidden;
     main.setAttribute('aria-busy', 'false');
     if (firstSnapshot) setText(status, '');
     setText(working.number, String(data.workingProjectCount));
     setText(pending.number, String(data.pendingRequestCount));
     setText(total.number, String(data.projects.length));
+    recap.render(data.recap);
+    signals.render(data.codexSignals);
+    harness.hidden = !data.deepSeekSubagentCount;
+    if (data.deepSeekSubagentCount) setText(children, subagentLabel(data.deepSeekSubagentCount));
     pending.card.dataset.active = String(data.pendingRequestCount > 0);
     working.card.dataset.active = String(data.workingProjectCount > 0);
 
@@ -220,7 +336,7 @@ export async function setupProjectsView(): Promise<void> {
       const ordered = [...data.projects].sort((a, b) =>
         STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.name.localeCompare(b.name, locale()),
       );
-      for (const project of ordered) fragment.append(projectCard(project));
+      for (const project of ordered) fragment.append(projectCard(project, openCodexWindow));
       if (!ordered.length) {
         const empty = element('div', 'projects-empty');
         empty.append(
@@ -281,18 +397,7 @@ export async function setupProjectsView(): Promise<void> {
   };
 
   refresh.addEventListener('click', () => { void load(); });
-  openCodex.addEventListener('click', async () => {
-    openCodex.disabled = true;
-    setText(status, t('正在打开 Codex……'));
-    try {
-      const result = await window.petBridge.openCodex();
-      if (!disposed) setText(status, result.ok ? '' : t('没有找到 Codex 窗口，请先启动 Codex。'));
-    } catch {
-      if (!disposed) setText(status, t('暂时无法打开 Codex。请在任务栏中打开。'));
-    } finally {
-      if (!disposed) openCodex.disabled = false;
-    }
-  });
+  openCodex.addEventListener('click', () => { void openCodexWindow(undefined, openCodex); });
   openDsh.addEventListener('click', async () => {
     openDsh.disabled = true;
     setText(status, t('正在打开 DeepSeek Harness……'));

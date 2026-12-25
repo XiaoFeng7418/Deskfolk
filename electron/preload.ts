@@ -1,11 +1,13 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { PetActivity, PetBootstrap, PetBridge, PetEvent, PetEventType, PetPreferences, PetQuestion,ProjectDashboardData,ToolGesture } from "../shared/types";
 import type {CodexQuotaSnapshot} from '../shared/quota';
 
 const bridge: PetBridge = {
   onCursor:callback=>{const listener=(_event:Electron.IpcRendererEvent,p:{x:number;y:number})=>callback(p);ipcRenderer.on('pet:cursor',listener);return ()=>ipcRenderer.removeListener('pet:cursor',listener);},
   setLayout: layout=>ipcRenderer.send('pet:layout',layout),
-  onViewport: callback=>{const listener=(_event:Electron.IpcRendererEvent,v:{left:number;width:number})=>callback(v);ipcRenderer.on('pet:viewport',listener);return ()=>ipcRenderer.removeListener('pet:viewport',listener);},
+  onViewport: callback=>{const listener=(_event:Electron.IpcRendererEvent,v:{left:number;width:number;clip?:string})=>callback(v);ipcRenderer.on('pet:viewport',listener);return ()=>ipcRenderer.removeListener('pet:viewport',listener);},
+  dropFiles: files => ipcRenderer.invoke('pet:drop-files', files.map(file => webUtils.getPathForFile(file))),
+  openProjects: () => ipcRenderer.send('pet:open-projects'),
   getBootstrap: () => ipcRenderer.invoke("pet:get-bootstrap") as Promise<PetBootstrap>,
   getProjects: () => ipcRenderer.invoke('pet:get-projects') as Promise<ProjectDashboardData>,
   getQuota: () => ipcRenderer.invoke('pet:get-quota') as Promise<CodexQuotaSnapshot>,
@@ -18,7 +20,7 @@ const bridge: PetBridge = {
   markRead: (id) => ipcRenderer.invoke("pet:mark-read", id),
   sendTest: (type: PetEventType) => ipcRenderer.invoke("pet:send-test", type),
   openSettings: () => ipcRenderer.send("pet:open-settings"),
-  openCodex: () => ipcRenderer.invoke('pet:open-codex'),
+  openCodex: id => ipcRenderer.invoke('pet:open-codex', id),
   openDsh: () => ipcRenderer.invoke('pet:open-dsh'),
   getMorningBrief: () => ipcRenderer.invoke('pet:morning-brief'),
   openMorningBrief: () => ipcRenderer.invoke('pet:open-morning-brief'),

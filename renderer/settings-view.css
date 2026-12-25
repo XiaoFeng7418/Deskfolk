@@ -648,3 +648,15 @@ body[data-view="settings"] .model-option.selected,
 body[data-view="settings"] .model-option[aria-pressed="true"] { box-shadow: inset 0 0 0 1px #b8cda5; }
 body[data-view="settings"] .history-list li { border-radius: 12px; background: #f9fbf6; }
 body[data-view="settings"] #settings-view footer { border-top: 0; padding-top: 4px; text-align: center; color: #8a9682; }
+
+body[data-view="settings"] #wander-range {
+  min-height: 34px;
+  padding: 4px 9px;
+  border: 1px solid #d3ddcb;
+  border-radius: 9px;
+  color: #47603e;
+  background: #fafcf7;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}

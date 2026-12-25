@@ -58,18 +58,20 @@ test('开关关掉时不拉起', async () => {
   } finally { await rm(box.appdata, { recursive: true, force: true }); }
 });
 
-test('跟随 Codex 时不替 Harness 拉起', async () => {
-  const box = await sandbox({ preferences: { followAgent: 'codex' }, launch: { exe: EXE } });
-  const spawned = [];
-  try {
-    const result = await ensurePetRunning({
-      env: box.env, exists: () => true, probe: async () => false,
-      run: (...args) => spawned.push(args),
-    });
-    assert.equal(result, 'disabled');
-    assert.equal(spawned.length, 0);
-  } finally { await rm(box.appdata, { recursive: true, force: true }); }
-});
+for (const followAgent of ['codex', 'claude']) {
+  test(`跟随 ${followAgent} 时不替 Harness 拉起`, async () => {
+    const box = await sandbox({ preferences: { followAgent }, launch: { exe: EXE } });
+    const spawned = [];
+    try {
+      const result = await ensurePetRunning({
+        env: box.env, exists: () => true, probe: async () => false,
+        run: (...args) => spawned.push(args),
+      });
+      assert.equal(result, 'disabled');
+      assert.equal(spawned.length, 0);
+    } finally { await rm(box.appdata, { recursive: true, force: true }); }
+  });
+}
 
 test('桥接端口通着就认为已经在跑', async () => {
   const box = await sandbox({ bridge: { port: 61234 }, launch: { exe: EXE } });

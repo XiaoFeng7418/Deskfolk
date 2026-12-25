@@ -10,7 +10,8 @@ export async function postToPet(body, { fetchImpl = fetch, read = readFile, env 
     if (!Number.isInteger(bridge.port) || bridge.port < 1 || bridge.port > 65535 ||
         typeof bridge.token !== 'string' || !/^[a-f0-9]{64}$/i.test(bridge.token)) return false;
     const response = await fetchImpl(`http://127.0.0.1:${bridge.port}/deepseek-harness`, {
-      method: 'POST', headers: { authorization: `Bearer ${bridge.token}`, 'content-type': 'application/json' },
+      method: 'POST', redirect: 'error',
+      headers: { authorization: `Bearer ${bridge.token}`, 'content-type': 'application/json' },
       body: JSON.stringify(body), signal: AbortSignal.timeout(750),
     });
     return response.ok;

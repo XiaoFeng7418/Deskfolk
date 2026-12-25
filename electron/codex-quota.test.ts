@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {appendFile, mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {CodexQuotaMonitor} from './codex-quota.ts';
+import {CodexQuotaMonitor, resolveCodexQuotaExecutable} from './codex-quota.ts';
 import type {CodexQuotaSnapshot} from '../shared/quota.ts';
 
 const line = (timestamp: string, used: number, window = 300, reset = Math.floor(Date.now() / 1000) + 3600) =>
@@ -11,6 +11,62 @@ const line = (timestamp: string, used: number, window = 300, reset = Math.floor(
     info: {total_token_usage: {total_tokens: 12345}}, rate_limits: {
       limit_id: 'codex', primary: {used_percent: used, window_minutes: window, resets_at: reset},
     }}}) + '\n';
+
+test('Windows quota refresh finds desktop and npm native binaries without executing a shim', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  const home = await mkdtemp(join(tmpdir(), 'deskfolk-cli-'));
+  try {
+    const desktop = join(home, 'OpenAI', 'Codex', 'bin', 'build-1');
+    await mkdir(desktop, {recursive: true});
+    await writeFile(join(desktop, 'codex.exe'), '');
+    await mkdir(join(home, 'codex.exe'));
+    assert.equal(await resolveCodexQuotaExecutable({PATH: home, LOCALAPPDATA: home}), join(desktop, 'codex.exe'));
+    const npm = join(home, 'npm dir');
+    const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
+    const vendor = join(npm, 'node_modules', '@openai', 'codex', 'node_modules', '@openai',
+      'codex-win32-' + process.arch, 'vendor', arch + '-pc-windows-msvc', 'bin');
+    await mkdir(vendor, {recursive: true});
+    await writeFile(join(npm, 'codex.cmd'), '');
+    const env = {PATH: '"' + npm + '"'};
+    assert.equal(await resolveCodexQuotaExecutable(env), undefined);
+    await writeFile(join(vendor, 'codex.exe'), '');
+    assert.equal(await resolveCodexQuotaExecutable(env), join(vendor, 'codex.exe'));
+    await rm(join(vendor, 'codex.exe'));
+    const bundled = join(npm, 'node_modules', '@openai', 'codex', 'vendor', arch + '-pc-windows-msvc', 'codex');
+    await mkdir(bundled, {recursive: true});
+    await writeFile(join(bundled, 'codex.exe'), '');
+    assert.equal(await resolveCodexQuotaExecutable(env), join(bundled, 'codex.exe'));
+    await writeFile(join(npm, 'codex.exe'), '');
+    assert.equal(await resolveCodexQuotaExecutable(env), join(npm, 'codex.exe'));
+  } finally {await rm(home, {recursive: true, force: true});}
+});
+
+test('poll retries a split JSONL line, ignores non-events and recovers after truncation', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'deskfolk-quota-tail-'));
+  const directory = join(home, 'sessions');
+  const monitor = new CodexQuotaMonitor(home);
+  try {
+    await mkdir(directory);
+    const file = join(directory, 'fixture.jsonl');
+    const now = Date.now();
+    const part = line(new Date(now).toISOString(), 21);
+    await writeFile(file, 'x'.repeat(2 * 1024 * 1024) + '\n' + part.slice(0, -10));
+    await monitor.poll();
+    assert.equal(monitor.snapshot().status, 'unavailable');
+    await appendFile(file, part.slice(-10));
+    await monitor.poll();
+    assert.equal(monitor.snapshot().remainingPercent, 79);
+    const fake = JSON.stringify({type: 'token_count', timestamp: new Date(now + 500).toISOString(),
+      rate_limits: JSON.parse(part).payload.rate_limits});
+    await appendFile(file, fake + '\n');
+    await monitor.poll();
+    assert.equal(monitor.snapshot().observedAt, new Date(now).toISOString());
+    await writeFile(file, line(new Date(now + 1000).toISOString(), 44));
+    await monitor.poll();
+    assert.equal(monitor.snapshot().remainingPercent, 56);
+  } finally {monitor.stop(); await rm(home, {recursive: true, force: true});}
+});
 
 test('monitor restores the newest native quota and follows genuine appended changes', async () => {
   const home = await mkdtemp(join(tmpdir(), 'deskfolk-quota-'));

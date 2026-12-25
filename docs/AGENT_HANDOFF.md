@@ -2,6 +2,8 @@
 
 更新日期：2026-10-15，Asia/Tokyo。本文面向维护者，随 v1.0.0 发布源码维护；历史本机验证与发布产物必须分别核对。
 
+> **兼容分支说明（2026-12-25）** 本文记录 v1.0.0 时期的架构和交接基线。当前分支基于 v1.1.1，接入方式、兼容范围和测试命令见[项目说明](../README.md)与[DeepSeek Harness 插件说明](../plugins/deskfolk-deepseek-harness/README.md)。历史版本号、文件指纹和验证记录仅适用于当时的快照。
+
 ## 1. 先读结论
 
 **推荐「本交接入口 + 对应版本的完整源码」，用 Git 标签确定发布基线。**
@@ -109,13 +111,13 @@ Windows 桌面陪伴程序：透明原生窗口 + 实时 Three.js Q 版若叶睦
 
 ### 提问、授权与接口限制
 
-**当前真实提醒仅支持经过确认的原生问题。** 旧文档里的权限提醒方案不能当作当前功能。
+**兼容分支按事件来源区分提问与授权。** Codex 的本机日志可确认原生问题。DeepSeek Harness 插件还可确认原生审批请求。
 
 - 原生 `request_user_input` / `request_user_input_async` 必须有可靠 session、turn、native call 身份；异步请求先看到 `accepted:true` 才提醒。
 - `send_user_message_question_reply` 按 call 与题目索引匹配回答；多题全部回答后才解除该 call。
-- 真实 `approval_needed/approval_resolved` 当前不驱动工作或真实提醒；枚举和 demo 保留用于兼容/预览。面板支持标记为 `native-questions-only`。
+- Codex 日志缺少可靠的审批请求信号，权限操作在 Codex 内处理。DeepSeek Harness 通过 `approval/asked`、`approval/decided` 和带有 `intent.kind = approval` 的问题投影跟踪授权，普通问题与授权分别维护。
 - 已结束会话的重启前历史问题不恢复为当前待办；本次实际观察到的新问题正常进入待办。
-- 桌宠只提醒并打开 Codex，不收集答案。旧 `/questions` 桥接路由返回 410。
+- 桌宠可跳转到对应的 Codex 会话。请在原应用中回答问题或处理授权。旧 `/questions` 桥接路由返回 410。
 - 暂停与手动停止通常都落在 `turn_aborted`，现有事件不能可靠细分。Codex 异常退出且日志没有终态时，不能凭固定超时杜撰任务完成。
 - 启动时隔离缓存的活跃状态，等待原生追赶；`RendererEventQueue` 在监听安装后交付事件，发送前再检查问题是否仍待答。
 

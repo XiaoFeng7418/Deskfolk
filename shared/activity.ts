@@ -1,3 +1,4 @@
+import {sessionAgent} from './agents.ts';
 import type { CompletionOutcome, PetActivity, PetEvent, PetEventType } from './types';
 import { hasNativeInputIdentity, isNativeLifecycleSource, isNativeQuestionReminder, isNativeRequestId, isQuestionReminder } from './reminders.ts';
 
@@ -38,8 +39,9 @@ export function sanitizeStoredActivities(previous: SessionActivities): SessionAc
   return Object.fromEntries(Object.entries(previous).map(([key,session])=>{
     const inputs=pendingNativeInputIds(session);
     const phase=session.phase==='asking'&&!inputs.length||session.sessionId==='demo'?'idle':session.phase;
-    return [key,{...session,phase,waitingFor:phase==='asking'&&inputs.length?'input':undefined,
-      pendingInputIds:inputs,pendingApprovalIds:[],
+    const approvals=sessionAgent(key)==='deepseek'?inputs.filter(id=>session.pendingApprovalIds?.includes(id)):[];
+    return [key,{...session,phase,waitingFor:phase==='asking'?(approvals.length?'approval':'input'):undefined,
+      pendingInputIds:inputs,pendingApprovalIds:approvals,
       resolvedInputIds:[...new Set((session.resolvedInputIds??[]).filter(isNativeRequestId))]}];
   }));
 }
@@ -127,7 +129,7 @@ export function updateSessionActivities(previous: SessionActivities, event: PetE
   if(event.type==='needs_input'&&!isNativeQuestionReminder(event))return sessions;
   if(event.type==='input_resolved'&&!hasNativeInputIdentity(event))return sessions;
   const inputSync=event.type==='input_sync';
-  if(inputSync&&(!['codex-log','deepseek-harness'].includes(event.source)||event.isSubagent||!isNativeRequestId(event.sessionId)||
+  if(inputSync&&(!['codex-log','deepseek-harness'].includes(event.source)||!isNativeRequestId(event.sessionId)||
     !isNativeRequestId(event.turnId)||!Array.isArray(event.nativePendingInputIds)||
     typeof event.nativeTurnTerminal!=='boolean'))return sessions;
   // Anonymous tool notifications cannot establish a task identity. V41 could
@@ -136,7 +138,11 @@ export function updateSessionActivities(previous: SessionActivities, event: PetE
   if(!event.sessionId)return sessions;
   const key=event.sessionId;
   let current=sessions[key];
-  if((event.type==='needs_input'||event.type==='input_resolved'||inputSync)&&current?.isSubagent)return sessions;
+  if((event.type==='needs_input'||event.type==='input_resolved')&&current?.isSubagent)return sessions;
+  // A child can finish through a snapshot alone, e.g. when a Harness lease
+  // expires. Only reconcile an already identified child of the same turn.
+  if(inputSync&&(event.isSubagent||current?.isSubagent)&&
+    !(event.source==='deepseek-harness'&&event.isSubagent&&current?.isSubagent&&current.turnId===event.turnId))return sessions;
   const nativeStart=isNativeLifecycleSource(event.source)&&event.type==='work_started';
   const nativeContext=event.source==='codex-log'&&event.type==='work_progress';
   // Omitted metadata means unknown; an explicit undefined means unassigned.
@@ -195,10 +201,15 @@ export function updateSessionActivities(previous: SessionActivities, event: PetE
   let phase=current?.phase ?? 'idle',waitingFor=current?.waitingFor;
   let finished=current?.terminal ?? false;
   let inputs=pendingNativeInputIds(current);
+  let approvals=current?.pendingApprovalIds??[];
   let resolvedInputs=[...(current?.resolvedInputIds??[])];
   const requestId=event.nativeCallId!;
   const add=(values:string[],value:string)=>[...new Set([...values,value])];
-  const restore=()=>{waitingFor=inputs.length?'input':undefined;phase=waitingFor?'asking':finished?'idle':'working';};
+  const restore=()=>{
+    approvals=inputs.filter(id=>approvals.includes(id));
+    waitingFor=approvals.length?'approval':inputs.length?'input':undefined;
+    phase=waitingFor?'asking':finished?'idle':'working';
+  };
   switch(event.type){
     case 'work_started': phase='working';waitingFor=undefined;finished=false;inputs=[];resolvedInputs=[];break;
     case 'work_progress':
@@ -206,16 +217,18 @@ export function updateSessionActivities(previous: SessionActivities, event: PetE
       phase='working';waitingFor=undefined;break;
     case 'needs_input':
       if(resolvedInputs.includes(requestId))return sessions;
+      if(event.source==='deepseek-harness'&&event.nativeApproval)approvals=add(approvals,requestId);
       inputs=add(inputs,requestId);restore();break;
     case 'input_resolved':
       if(!current)return sessions;
       inputs=inputs.filter(id=>id!==requestId);resolvedInputs=add(resolvedInputs,requestId).slice(-256);restore();break;
     case 'input_sync':
-      const nativeInputs=[...new Set(event.nativePendingInputIds!.filter(isNativeRequestId))];
+      const nativeInputs=event.isSubagent?[]:[...new Set(event.nativePendingInputIds!.filter(isNativeRequestId))];
       // The complete native snapshot takes precedence over older cached replies.
       resolvedInputs=[...new Set([...resolvedInputs,...inputs.filter(id=>!nativeInputs.includes(id))])]
         .filter(id=>!nativeInputs.includes(id)).slice(-256);
       inputs=nativeInputs;
+      approvals=event.source==='deepseek-harness'?event.nativePendingApprovalIds??[]:[];
       finished=event.nativeTurnTerminal!;restore();break;
     case 'turn_ended':
       finished=true;
@@ -230,7 +243,7 @@ export function updateSessionActivities(previous: SessionActivities, event: PetE
   }
   if(key!=='codex' && event.type==='work_started')delete sessions.codex;
   sessions[key]={phase,sessionId:key,turnId:event.turnId??current?.turnId,waitingFor,terminal:finished,
-    pendingInputIds:inputs,pendingApprovalIds:[],resolvedInputIds:resolvedInputs,
+    pendingInputIds:inputs,pendingApprovalIds:inputs.length?approvals:[],resolvedInputIds:resolvedInputs,
     terminalOutcome:inputSync?(finished?event.outcome??current?.terminalOutcome:undefined):terminal?event.outcome??current?.terminalOutcome:event.type==='work_started'?undefined:current?.terminalOutcome,
     lastEventType:inputSync?current?.lastEventType:event.type,
     endedTurns:inputSync?(finished?[...new Set([...ended,event.turnId!])].slice(-64):ended.filter(id=>id!==event.turnId)):terminal&&event.turnId?[...new Set([...ended,event.turnId])].slice(-64):ended,
@@ -247,9 +260,12 @@ export function updateSessionActivities(previous: SessionActivities, event: PetE
 export function dominantActivity(sessions:SessionActivities):PetActivity {
   const active=Object.values(sessions).filter(x=>x.phase!=='idle'&&!x.isSubagent&&x.sessionId!=='demo'&&
     (x.phase!=='asking'||pendingNativeInputIds(x).length));
+  const pendingRequests = active.flatMap(session => session.phase === 'asking' && session.turnId
+    ? pendingNativeInputIds(session).map(callId => ({sessionId: session.sessionId, turnId: session.turnId!, callId}))
+    : []);
   const projects=new Set(active.filter(x=>x.phase==='working').flatMap(x=>
     x.projectId?[`project:${x.projectId}`]:x.projectPath?[`directory:${x.projectPath}`]:[]));
   active.sort((a,b)=>(b.phase==='asking'?2:1)-(a.phase==='asking'?2:1)||Date.parse(b.updatedAt)-Date.parse(a.updatedAt));
   const value=active[0]??{phase:'idle' as const,updatedAt:new Date().toISOString()};
-  return {...value,workingProjectCount:projects.size,fullPower:value.phase==='working'&&projects.size>=2};
+  return {...value,pendingRequests,workingProjectCount:projects.size,fullPower:value.phase==='working'&&projects.size>=2};
 }

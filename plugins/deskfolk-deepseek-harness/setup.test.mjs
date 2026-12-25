@@ -23,7 +23,7 @@ function fixture(t, suffix = '') {
   const patch = '# Existing custom setup\r\n- id: custom\r\n  config:\r\n    enabled: true\r\n'
   writeFileSync(path.join(profileDirectory, 'package.json'), manifest)
   writeFileSync(path.join(profileDirectory, 'cordis.patch.yml'), patch)
-  for (const name of ['package.json', 'cordis.patch.yml', 'plugin.mjs', 'bridge-client.mjs']) writeFileSync(path.join(pluginDirectory, name), '')
+  for (const name of ['package.json', 'cordis.patch.yml', 'plugin.mjs', 'bridge-client.mjs', 'launch-pet.mjs']) writeFileSync(path.join(pluginDirectory, name), '')
   return { root, dshHome, profileDirectory, pluginDirectory, manifest, patch }
 }
 
@@ -54,6 +54,8 @@ test('requires an initialized profile and complete plugin before executing anyth
   const options = { env: { DSH_HOME: f.dshHome }, pluginDirectory: f.pluginDirectory }
   const plan = createSetupPlan(['--profile', 'web'], options)
   assert.deepEqual(inspectSetupTarget(plan), { installed: false })
+  rmSync(path.join(f.pluginDirectory, 'launch-pet.mjs'))
+  assert.throws(() => inspectSetupTarget(plan), /incomplete: launch-pet.mjs/u)
   rmSync(path.join(f.pluginDirectory, 'plugin.mjs'))
   assert.throws(() => inspectSetupTarget(plan), /incomplete: plugin.mjs/u)
   const missing = createSetupPlan(['--profile', 'desktop'], options)

@@ -6,6 +6,9 @@
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
+    "test": "node --test shared/*.test.ts electron/*.test.ts renderer/*.test.ts plugins/*/*.test.mjs plugins/*/hooks/*.test.mjs",
+    "test:compat": "node scripts/qa-compat.cjs",
+    "typecheck": "tsc --noEmit",
     "dev": "electron-vite dev",
     "build": "node scripts/build-codex-launcher.cjs && electron-vite build",
     "preview": "electron-vite preview",

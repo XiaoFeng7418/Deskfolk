@@ -18,12 +18,15 @@ import {QUOTA_BOARD_SECONDS} from '../shared/quota-board-motion';
 import {READING_PAGE_SECONDS} from '../shared/reading-motion';
 import {localizeBriefNote, type BriefNote} from '../shared/morning-brief';
 import {unknownCodexQuota,unknownDeepSeekQuota,type CodexQuotaSnapshot} from '../shared/quota';
+import {quotaLabel} from '../shared/quota-copy';
 import "./style.css";
 import "./settings-view.css";
 import { MutsumiRig, TURN_SECONDS, type RigAction } from './three-rig';
 import { isQuestionReminder, shouldShowBubble } from '../shared/reminders';
 import { setupReview } from './v41-review';
 import { mountTitleBar } from './window-chrome';
+import {setupFileDrop} from './file-drop';
+import {isCodexSessionId} from '../shared/codex-session';
 import {setupProjectsView} from './projects-view';
 import {OrbitGesture} from '../shared/orbit-gesture';
 import {RepeatedTouchResponse} from '../shared/touch-response';
@@ -37,6 +40,8 @@ const petView = document.querySelector<HTMLElement>("#pet-view")!;
 const settingsView = document.querySelector<HTMLElement>("#settings-view")!;
 const petRoot = document.querySelector<HTMLElement>("#pet-root")!;
 const characterMount = document.querySelector<HTMLElement>("#character-mount")!;
+const agentStatus = document.querySelector<HTMLElement>('#agent-status')!;
+const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
 const speechBubble = document.querySelector<HTMLElement>("#speech-bubble")!;
 const messageNode = document.querySelector<HTMLElement>("#bubble-message")!;
 const metaNode = document.querySelector<HTMLElement>("#bubble-meta")!;
@@ -143,6 +148,7 @@ function updateLayout(): void {
   petRoot.style.setProperty('--art-size',size+'px');
   petRoot.style.setProperty('--ui-scale',String(1/window.devicePixelRatio));
   petRoot.style.setProperty('--art-height',artHeight+'px');
+  petRoot.style.setProperty('--head-y',(y+(canvasHeight-512)*k)+'px');
   petRoot.style.setProperty('--art-x',x+'px');petRoot.style.setProperty('--art-y',y+'px');
   if(overlay&&flat&&!tall){
     // Locate the cloud by the rendered head, rather than the padded canvas edge.
@@ -165,7 +171,8 @@ function updateLayout(): void {
     visible={x:left,y:upper,width:right-left,height:bottom-upper};
   }
   window.petBridge.setLayout({width,height,anchorX:x+size/2,anchorY:y+(flat?(tall?1124:484+canvasHeight-512)*k:size),
-    visible,overlay});
+    visible,overlay,idle:rig?.action==='idle' && latestActivity.phase==='idle' &&
+      !latestActivity.workingProjectCount && !motionPreference.matches && !currentPreferences.reducedMotion});
 }
 
 function setAction(action: string, duration = 0, restart=false): void {
@@ -574,7 +581,24 @@ function resetSleepTimer(): void {
   }, 600_000);
 }
 
+function syncAgentStatus(): void {
+  const signals = latestActivity.codexSignals;
+  const visible = signals && latestActivity.phase === 'working' && dragPointer === null &&
+    remindersEnabled(currentPreferences) && speechBubble.hidden &&
+    ['work','power-work','claude-type','claude-write'].includes(rig?.action ?? '');
+  const message = !visible ? '' : signals.compactedAt ? t('Codex 已压缩上下文') :
+    signals.thinking ? t('Codex 正在思考') : signals.activeSubagentCount ?
+      t('Codex 协作中 · {count}', {count: signals.activeSubagentCount}) : '';
+  if (agentStatus.textContent !== message) agentStatus.textContent = message;
+  if (agentStatus.hidden !== !message) agentStatus.hidden = !message;
+}
+
 function syncFlatActivity(): void {
+  syncRigAction();
+  if (!SETTINGS_VIEW) syncAgentStatus();
+}
+
+function syncRigAction(): void {
   if (currentPreferences?.model !== 'flat-chibi' || SETTINGS_VIEW) return;
   const now = performance.now();
   const tearful=repeatedTouch.active(now);
@@ -595,7 +619,7 @@ function syncFlatActivity(): void {
   const reading=readingUntil>now;
   const step=idleCadence.tick(now,activityState!=='idle'||latestActivity.phase==='asking'||celebration||feedback||reading?'busy':interaction||dizzyUntil>now||tearful?'interaction':'idle');
   if(interaction)return;
-  if(quotaBoardUntil>now){setAction('quota-board');setStatus(latestQuota.source==='deepseek-harness'?'DeepSeek Harness 额度暂不可用':latestQuota.source==='claude-code-statusline'?'查看 Claude Code Current session':'查看五小时剩余额度');return;}
+  if(quotaBoardUntil>now){setAction('quota-board');setStatus(quotaLabel(latestQuota, locale()));return;}
   if(questioning){clearRepeatedTouch();setAction('ask');setStatus('等你回复');return;}
   if(latestActivity.phase!=='idle'||workingCount>0){dizzyUntil=0;orbit.reset();}
   if(!feedback&&rig?.canvas.dataset.ready==='true'&&remindersEnabled(currentPreferences)){
@@ -643,13 +667,19 @@ function syncFlatActivity(): void {
 }
 
 function applyActivity(activity: PetActivity, announceSuperWork = false): void {
+  const wasIdle=latestActivity.phase==='idle' && !latestActivity.workingProjectCount;
   latestActivity = activity;
+  if (wasIdle !== (activity.phase==='idle' && !activity.workingProjectCount)) updateLayout();
   superWorkBubbleGate.observe(activity, announceSuperWork);
   if(!remindersEnabled(currentPreferences))superWorkBubbleGate.discard();
   if(!hasSuperWorkload(activity) && currentEvent?.id.startsWith(SUPER_WORK_BUBBLE_PREFIX))hideBubble();
-  if (activity.phase !== "asking" &&
-      currentEvent && isQuestionReminder(currentEvent)) {
-    hideBubble(); questionReminder.dismiss();
+  const reminder = currentEvent;
+  if (reminder && isQuestionReminder(reminder) && (activity.phase !== 'asking' ||
+      (reminder.source !== 'demo' && !activity.pendingRequests?.some(request =>
+        request.sessionId === reminder.sessionId && request.turnId === reminder.turnId && request.callId === reminder.nativeCallId)))) {
+    hideBubble();
+    questionReminder.dismiss();
+    document.querySelector<HTMLButtonElement>('#answer-button')!.hidden = true;
   }
   if (activity.phase !== 'asking') questionReminder.dismiss();
   if(activity.phase!=='asking'&&!speechBubble.classList.contains('bubble-out')) document.querySelector<HTMLButtonElement>('#answer-button')!.hidden=true;
@@ -675,17 +705,27 @@ function resetIdleDance(): void {
   }, delay);
 }
 
-function updateMouseMode(event: MouseEvent): void {
+let lastMouseMove = -Infinity;
+let ignoringMouse = true;
+function ignoreMouse(ignored: boolean): void {
+  if (ignoringMouse === ignored) return;
+  ignoringMouse = ignored;
+  window.petBridge.setMouseIgnored(ignored);
+}
+
+function updateMouseMode(event: Pick<MouseEvent, 'clientX'|'clientY'>): void {
   if (SETTINGS_VIEW || dragPointer !== null) return;
   const target = document.elementFromPoint(event.clientX, event.clientY);
   const interactive = Boolean(target?.closest("[data-hitbox]")) ||
     (Boolean(target?.closest("[data-drag-handle]")) && onTouchTarget(event.clientX, event.clientY));
-  window.petBridge.setMouseIgnored(!interactive);
+  ignoreMouse(!interactive);
 }
 
 function setupPetView(): void {
   document.body.dataset.view = "pet";
   touchVoice.prepare();
+  setupFileDrop(onVisibleArt);
+  motionPreference.addEventListener('change', updateLayout);
   window.petBridge.onQuota(quota=>{latestQuota=quota;rig?.setQuota(quota);});
   new MutationObserver(updateLayout).observe(speechBubble,{attributes:true,attributeFilter:["hidden"]});
   new MutationObserver(updateLayout).observe(document.querySelector("#answer-button")!,{attributes:true,attributeFilter:["hidden"]});
@@ -697,8 +737,11 @@ function setupPetView(): void {
   });
   scheduleAutoBrief(AUTO_BRIEF_DELAY_MS);
   new ResizeObserver(updateLayout).observe(speechBubble);
-  window.petBridge.onViewport(v=>{petRoot.style.setProperty("--safe-left",v.left+"px");petRoot.style.setProperty("--safe-width",v.width+"px");});
+  window.petBridge.onViewport(v=>{petRoot.style.clipPath=v.clip??'';petRoot.style.setProperty("--safe-left",v.left+"px");petRoot.style.setProperty("--safe-width",v.width+"px");});
   window.petBridge.onCursor(point=>{
+    // Windows suppresses mousemove during Explorer drags. Keep the native
+    // drop target in sync without sampling the canvas twice on normal moves.
+    if (performance.now()-lastMouseMove>45) updateMouseMode({clientX:point.x,clientY:point.y});
     if(!rig)return;const b=rig.canvas.getBoundingClientRect();if(b.width<=0)return;
     const ratio=b.width/rig.canvas.width,faceY=b.top+(rig.canvas.height===1152?840:rig.canvas.height-512+261+rig.headDrop)*ratio,petWidth=512*ratio;
     rig.setLookTarget(Math.tanh((point.x-(b.left+b.width/2))/(petWidth*1.5)),Math.tanh((point.y-faceY)/(petWidth*1.65)));
@@ -725,17 +768,23 @@ function setupPetView(): void {
   });
 
   document.querySelector('#answer-button')?.addEventListener('click', async () => {
-    const toDsh = currentEvent?.source === 'deepseek-harness';
-    const result = toDsh ? await window.petBridge.openDsh() : await window.petBridge.openCodex();
+    const request = currentEvent;
+    if (!request || !isQuestionReminder(request)) return;
+    const toDsh = request.source === 'deepseek-harness';
+    const target = request.source === 'codex-log' && isCodexSessionId(request.sessionId) ? request.sessionId : undefined;
+    const opening = toDsh ? window.petBridge.openDsh() : window.petBridge.openCodex(target);
+    const result = await opening.catch(() => ({ok:false, error:undefined, targeted:undefined}));
+    if (currentEvent !== request) return;
     if(!result.ok) messageNode.textContent=t(result.error || (toDsh ? '请从任务栏打开 DeepSeek Harness。' : '请从任务栏打开 Codex。'));
+    else if ('targeted' in result && result.targeted === false) messageNode.textContent=t('请在 Codex 中选择对应会话。');
   });
   window.petBridge.onTransform(() => {
     if (!presentationPolicy.transformation || !rig || activityState === 'attention') return;
     window.clearTimeout(flatIdleTimer); flatTouchUntil=Date.now()+TURN_SECONDS*1000; setAction('transform');
   });
   document.addEventListener("mousemove", (event) => {
+    lastMouseMove = performance.now();
     updateMouseMode(event);
-
   });
   document.addEventListener("pointermove", (event) => {
     if (dragPointer !== event.pointerId) return;
@@ -755,12 +804,14 @@ function setupPetView(): void {
     window.petBridge.moveWindow(event.screenX - lastPointer.x, event.screenY - lastPointer.y);
     lastPointer = { x: event.screenX, y: event.screenY };
   });
+  let openProjectsOnClick = false;
   characterMount.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     const actualHit=onVisibleArt(event.clientX,event.clientY);
     if (!(event.target as Element).closest("[data-drag-handle]") ||
       (!actualHit&&!onTouchTarget(event.clientX, event.clientY))) return;
     pointerStartedOnArt=actualHit;
+    openProjectsOnClick = event.shiftKey && actualHit;
     quotaBoardUntil=0;
     cancelledPastime=!!rig && ['nap','water','water-happy','guitar','guitar-solo'].includes(rig.action);
     dizzyUntil=0;feedback=null;orbit.reset();
@@ -772,7 +823,7 @@ function setupPetView(): void {
     dragStartPointer = { x: event.screenX, y: event.screenY };
     lastPointer = { x: event.screenX, y: event.screenY };
     dragStartClientPointer = { x: event.clientX, y: event.clientY };
-    window.petBridge.setMouseIgnored(false);
+    ignoreMouse(false);
     characterMount.setPointerCapture(event.pointerId);
     event.preventDefault();
   });
@@ -786,7 +837,12 @@ function setupPetView(): void {
     if(!clicked)clearRepeatedTouch();
     if ((!clicked || cancelledPastime) && rig) syncFlatActivity();
     // Preserve the native drag-position reset, then re-enable valid tap input.
-    window.petBridge.setMouseIgnored(true);
+    ignoreMouse(true);
+    if (clicked && openProjectsOnClick) {
+      window.petBridge.openProjects();
+      ignoreMouse(false);
+      return;
+    }
     if (clicked && !cancelledPastime && currentPreferences?.model === "flat-chibi") {
       interruptCelebration(questionReminder.active(performance.now()));
       if(pointerStartedOnArt)lastTouchPoint={x:dragStartClientPointer.x,y:dragStartClientPointer.y};
@@ -810,16 +866,16 @@ function setupPetView(): void {
       }, TOUCH_SECONDS * 1000);
       // A stationary pointer can click repeatedly without needing a mousemove
       // event to turn native hit testing back on after every mouse release.
-      window.petBridge.setMouseIgnored(false);
+      ignoreMouse(false);
     } else {
       lastTouchPoint=null;
-      window.petBridge.setMouseIgnored(true);
+      ignoreMouse(true);
     }
   };
   characterMount.addEventListener("pointerup", finishDrag);
   characterMount.addEventListener("pointercancel", (event) => finishDrag(event, true));
   characterMount.addEventListener('lostpointercapture', () => {
-    if (dragPointer !== null) { dragPointer=null;lastTouchPoint=null;clearRepeatedTouch();idleCadence.reset(performance.now());syncFlatActivity();window.petBridge.setMouseIgnored(true); }
+    if (dragPointer !== null) { dragPointer=null;lastTouchPoint=null;clearRepeatedTouch();idleCadence.reset(performance.now());syncFlatActivity();ignoreMouse(true); }
   });
   characterMount.addEventListener("pointermove", () => {
     if (characterMount.querySelector<HTMLElement>(".figure")?.dataset.action === "sleep") {
@@ -865,6 +921,9 @@ function syncSettingsControls(preferences: PetPreferences): void {
   document.querySelector<HTMLOutputElement>("#scale-value")!.value =
     Math.round(preferences.scale * 100) + "%";
   document.querySelector<HTMLInputElement>("#motion-toggle")!.checked = preferences.reducedMotion;
+  document.querySelector<HTMLSelectElement>('#wander-range')!.value = String(preferences.idleWanderRange ?? 0);
+  document.querySelector<HTMLInputElement>('#edge-peek-toggle')!.checked = preferences.edgePeek ?? false;
+  document.querySelector<HTMLInputElement>('#recap-toggle')!.checked = preferences.dailyRecap ?? true;
   document.querySelector<HTMLInputElement>('#codex-start-toggle')!.checked=preferences.startWithCodex;
   document.querySelector<HTMLInputElement>('#claude-start-toggle')!.checked=preferences.startWithClaudeCode;
   document.querySelector<HTMLInputElement>('#dsh-start-toggle')!.checked=preferences.startWithDeepSeekHarness;
@@ -911,7 +970,7 @@ function renderHistory(events: PetEvent[]): void {
     const body = document.createElement("span");
     const meta = document.createElement("small");
     heading.textContent = eventTitle(event, locale());
-    body.textContent = event.message ? (event.source === 'demo' ? t(event.message) : event.message) : eventMessage(event).message;
+    body.textContent = event.source === 'deepseek-harness' && event.type === 'needs_input' ? eventMessage(event).message : event.message ? (event.source === 'demo' ? t(event.message) : event.message) : eventMessage(event).message;
     meta.textContent = [
       event.source === 'demo' && event.project ? t(event.project) : event.project,
       event.source === 'demo' && event.stage ? t(event.stage) : event.stage,
@@ -937,8 +996,7 @@ function updateConnectionStatus(bridgeReady: boolean, agents?: AgentConnections)
   document.querySelector("#claude-status")!.textContent = !claude ? t('正在检查') :
     claude.hooksInstalled ? t('已接入 · {recent}', {recent: recent(claude.lastEventAt)}) : t('未接入（运行接入脚本）');
   document.querySelector("#deepseek-status")!.textContent = !deepseek ? t('正在检查') :
-    deepseek.pluginInstalled ? t('已接入 · {recent}', {recent: recent(deepseek.lastEventAt)}) :
-      deepseek.lastEventAt ? t('已接收事件 · {recent}', {recent: recent(deepseek.lastEventAt)}) : t('等待 Harness 事件');
+    deepseek.lastEventAt ? t('已接收事件 · {recent}', {recent: recent(deepseek.lastEventAt)}) : t('等待 Harness 事件');
   const hint = document.querySelector<HTMLElement>('#claude-start-hint');
   if (hint) hint.textContent = t(claude && !claude.hooksInstalled ? '需要先运行 Claude Code 接入脚本' : 'Claude Code 开新会话时自动启动桌宠');
   syncFollowRows();
@@ -962,6 +1020,15 @@ function setupSettingsView(): void {
   mountTitleBar(t("设置"));
   petView.hidden = true;
   settingsView.hidden = false;
+  const saveChoice = async (patch: Partial<PetPreferences>) => {
+    const error = document.querySelector<HTMLElement>('#choice-error')!;
+    error.hidden = true;
+    try { await savePreference(patch); }
+    catch {
+      if (currentPreferences) syncSettingsControls(currentPreferences);
+      error.hidden = false;
+    }
+  };
   document.querySelectorAll<HTMLButtonElement>('[data-language-choice]').forEach(button => {
     button.addEventListener('click', async () => {
       const error = document.querySelector<HTMLElement>('#language-error')!;
@@ -975,12 +1042,12 @@ function setupSettingsView(): void {
   });
   document.querySelectorAll<HTMLButtonElement>("[data-model-choice]").forEach((button) => {
     button.addEventListener("click", () => {
-      void savePreference({ model: button.dataset.modelChoice as PetModel });
+      void saveChoice({ model: button.dataset.modelChoice as PetModel });
     });
   });
   document.querySelectorAll<HTMLButtonElement>('[data-outfit-choice]').forEach(button => {
     button.addEventListener('click', () => {
-      void savePreference({ outfit: button.dataset.outfitChoice as PetOutfit });
+      void saveChoice({ outfit: button.dataset.outfitChoice as PetOutfit });
     });
   });
   document.querySelector<HTMLInputElement>("#scale-range")!.addEventListener("input", (event) => {
@@ -988,15 +1055,21 @@ function setupSettingsView(): void {
     document.querySelector<HTMLOutputElement>("#scale-value")!.value =
       Math.round(scale * 100) + "%";
     syncRangeFill(event.currentTarget as HTMLInputElement);
-    void savePreference({ scale });
+    void saveChoice({ scale });
   });
-  document.querySelector<HTMLInputElement>("#motion-toggle")!.addEventListener("change", (event) => {
-    void savePreference({ reducedMotion: (event.currentTarget as HTMLInputElement).checked });
-  });
-  for(const [id,key] of [['dnd-toggle','doNotDisturb'],['notifications-toggle','notificationsEnabled'],['easter-eggs-toggle','easterEggsEnabled']] as const){
-    document.querySelector<HTMLInputElement>('#'+id)!.addEventListener('change',async event=>{
-      const control=event.currentTarget as HTMLInputElement;control.disabled=true;
-      try{await savePreference({[key]:control.checked});}catch{control.checked=currentPreferences?.[key]??false;}finally{control.disabled=false;}
+  const companionError = document.querySelector<HTMLElement>('#companion-error')!;
+  for(const [id,key] of [['dnd-toggle','doNotDisturb'],['notifications-toggle','notificationsEnabled'],
+    ['easter-eggs-toggle','easterEggsEnabled'],['motion-toggle','reducedMotion'],['wander-range','idleWanderRange'],
+    ['edge-peek-toggle','edgePeek'],['recap-toggle','dailyRecap']] as const){
+    const control = document.querySelector<HTMLInputElement | HTMLSelectElement>('#'+id)!;
+    control.addEventListener('change',async () => {
+      control.disabled=true;
+      companionError.hidden=true;
+      try { await savePreference({[key]:control instanceof HTMLSelectElement ? Number(control.value) : control.checked}); }
+      catch {
+        if(currentPreferences) syncSettingsControls(currentPreferences);
+        companionError.hidden=false;
+      } finally { control.disabled=false; }
     });
   }
   document.querySelector<HTMLInputElement>('#codex-start-toggle')!.addEventListener('change',async event=>{
@@ -1007,7 +1080,7 @@ function setupSettingsView(): void {
     finally{toggle.disabled=false;}
   });
   document.querySelectorAll<HTMLButtonElement>('[data-follow-choice]').forEach(button=>{
-    button.addEventListener('click',()=>{void savePreference({followAgent:button.dataset.followChoice as FollowAgent});});
+    button.addEventListener('click',()=>{void saveChoice({followAgent:button.dataset.followChoice as FollowAgent});});
   });
   document.querySelector<HTMLInputElement>('#claude-start-toggle')!.addEventListener('change',async event=>{
     const toggle=event.currentTarget as HTMLInputElement;toggle.disabled=true;
@@ -1027,6 +1100,7 @@ function setupSettingsView(): void {
     catch{toggle.checked=currentPreferences?.startWithDeepSeekHarness??true;}
     finally{toggle.disabled=false;}
   });
+  document.querySelector('#open-projects')!.addEventListener('click', () => window.petBridge.openProjects());
   document.querySelector("#open-codex")!.addEventListener("click", () => {
     void window.petBridge.openCodex();
   });
