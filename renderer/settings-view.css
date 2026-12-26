@@ -378,6 +378,10 @@ body[data-view="settings"] .test-actions {
   margin-top: 13px;
 }
 
+body[data-view="settings"] .test-actions button:disabled { cursor: wait; opacity: .65; }
+body[data-view="settings"] #shortcut-status { margin: 0; color: #47603e; font-size: 12px; }
+body[data-view="settings"] #shortcut-status:not(:empty) { margin-top: 8px; }
+
 body[data-view="settings"] .primary-button,
 body[data-view="settings"] .secondary-button {
   min-height: 38px;

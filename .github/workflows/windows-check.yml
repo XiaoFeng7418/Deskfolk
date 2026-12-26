@@ -9,6 +9,12 @@ on:
       - package-lock.json
       - .github/workflows/windows-check.yml
       - scripts/qa-packaged.mjs
+      - scripts/qa-runtime.cjs
+      - scripts/qa-compat.cjs
+      - renderer/**
+      - electron/**
+      - shared/**
+      - plugins/**/*.mjs
 
 permissions:
   contents: read

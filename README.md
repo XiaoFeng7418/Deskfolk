@@ -1,143 +1,195 @@
-<p align="center"><img src="docs/images/promo/deskfolk-hero.png" alt="Deskfolk：住在桌面上的若叶睦"></p>
+<p align="center"><img src="docs/images/promo/community.png" alt="Deskfolk 社区版 · 小睦在桌面，帮你看进度。支持 Windows x64 上的 Codex、DeepSeek Harness 和 Claude Code。"></p>
 
-# Deskfolk
+<p align="center">
+  <strong><a href="https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.3.0/Deskfolk-Setup-1.3.0-x64.exe">下载 v1.3.0 · Windows x64</a></strong>　·　<a href="https://github.com/XiaoFeng7418/Deskfolk/releases/tag/v1.3.0">发行说明</a>　·　<a href="https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.3.0/SHA256SUMS.txt">SHA256</a>　·　<a href="#english">English</a>
+</p>
 
-若叶睦住在你的 Windows 桌面上。Codex、DeepSeek Harness（dsh）或 Claude Code 开始工作、等你回复、完成任务时，她会用动作和气泡提醒你。
+# Deskfolk 社区版
 
-**[下载 v1.2.0 · Windows x64](https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.2.0/Deskfolk-Setup-1.2.0-x64.exe)**　·　[发行说明与校验文件](https://github.com/XiaoFeng7418/Deskfolk/releases/tag/v1.2.0)　·　[English](#english)
+同时开着几个项目，哪个还在跑，哪个在等你回答？若叶睦会在 Windows 桌面上用动作和气泡提醒你。**按住 Shift 单击小睦**，就能把 Codex、DeepSeek Harness 和 Claude Code 的进度放在一起看。
 
-这里是 [DeriitoMe/Deskfolk](https://github.com/DeriitoMe/Deskfolk) 的社区维护分支，基于上游 v1.1.1。这个版本适配了新版 Codex 和 dsh 0.4 预览版。**Shift + 单击**可查看各项目的进度、待答问题和今日小结，**右键**可查看额度或余额。
+此社区版基于 [DeriitoMe/Deskfolk](https://github.com/DeriitoMe/Deskfolk) v1.1.1，由本仓库的 `stable` 分支持续维护。感谢原作者和贡献者。
 
-> **DeepSeek Harness 用户**　升级桌宠后，请为每个使用中的 profile [重新安装随包插件 0.2.0](#支持的-agent)。
+[安装与升级](#安装与升级) · [接入助手](#接入助手) · [桌面互动](#桌面互动) · [本地数据](#本地数据) · [开发与验证](#开发与验证)
 
-[下载安装](#下载安装) · [接入 Agent](#支持的-agent) · [怎么互动](#怎么互动) · [隐私](#隐私) · [开发](#开发)
+## 哪些项目在等我？
 
-## 她能做什么
+打开「当前项目」，点 **待处理**，就能看到等回答或等授权的项目。图中的 4 个演示项目有 2 个需要处理。处理完最后一条提醒，对应的卡片就会从这个列表里移出。
 
-<p align="center"><img src="docs/images/promo/deskfolk-features.png" alt="开始工作、跑命令、改文件、等你回复、任务完成、多项目同时进行"></p>
+<p align="center"><img src="docs/images/promo/community-projects.png" width="800" alt="当前项目演示。顶部仍统计 4 个项目，选择待处理后只显示等待授权的 Notes API 和等待回答的 Deskfolk。"></p>
 
-<img src="docs/images/promo/deskfolk-typing.gif" alt="跑命令时敲键盘" width="220" align="right">
+- **找项目**　按 <kbd>Ctrl</kbd> + <kbd>F</kbd> 搜项目名或路径。输入 `work\pet` 也能匹配 `D:/Work/Pet`。没有匹配结果时可一键清除筛选。
+- **看进度**　「工作中」列出仍有会话在运行的项目，「异常」列出状态为失败或额度耗尽的项目。同一项目可以同时有会话在工作、在等你回答。
+- **回到会话**　有「打开 Codex 会话」链接时，点一下即可跳转。回答问题和确认权限都在对应助手中完成。
 
-- **知道 Agent 在做什么**：开始工作、跑命令、改文件、等你回复、任务完成，都会变成她的动作和气泡。两个以上项目同时进行时，她会进入全力工作。
-- **可以摸，也可以拖**：鼠标经过时她会看过来；点一下是摸头，连点十下会委屈；拖起来会晃，绕着她转三圈会头晕。
-- **安静地陪着**：没事的时候会打盹、给黄瓜浇水、抱着吉他发呆；设置的“通知与陪伴”里可关闭彩蛋动作和音乐。任务完成时会跳起来拉响礼花筒。右键她会举起额度木牌，显示 Codex 额度、Claude Code 会话用量或 DeepSeek 余额。
-- **换装和语言**：设置里可以换上红色贝雷帽装，也可以把界面切换成 English。
+筛选只改变项目卡片。顶部统计、子代理活动和今日小结仍然保留，刷新也会保留当前的搜索词和筛选条件。
 
-<br clear="right">
+## 安装与升级
 
-<p align="center"><img src="docs/images/promo/deskfolk-beret-outfit.png" alt="新服装：红色贝雷帽装"></p>
-
-## 支持的 Agent
-
-| Agent | 接入方式 |
-| --- | --- |
-| Codex | 自动读取本机工作记录和项目归属。会话跳转和草稿需要支持深链接的 Windows 桌面版。 |
-| DeepSeek Harness | 使用安装包内的 [dsh 插件 0.2.0](plugins/deskfolk-deepseek-harness/README.md)，按所用的 profile 安装。 |
-| Claude Code | 使用随包附带的 [Claude Code 插件](plugins/deskfolk-claude-code/README.md)，需要 Node.js。 |
-
-**Codex** 的适配依据包括 Windows 桌面版 `26.1218.6710.0` 和本机 CLI `0.180.0-alpha.5.1` 的记录。另用 CLI `0.180.0` 和 `0.181.0-alpha.22` 离线核对了接口定义。项目归属优先读取本地 SQLite，兼容旧版 JSON。工作、异步提问、思考、工具调用、上下文压缩和子代理活动依赖本机日志中的实际事件。日志中缺少可靠的 Codex 审批信号，权限操作请在 Codex 内处理。
-
-**DeepSeek Harness** 已分别用 `0.2.1-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5` 和 `0.4.0-alpha.1` 的运行时验证。插件需要 Node.js 22 或更高版本。先启动一次 Harness 初始化配置。桌面版可在 **Manage dsh Command…** 中注册随附的 `dsh` 命令。完全退出 Harness，打开新的 PowerShell 窗口。按安装方式任选下面一条命令，网页版将 `desktop` 换成 `web`。
+1. 从[本仓库的发行页](https://github.com/XiaoFeng7418/Deskfolk/releases/latest)下载 Windows x64 安装程序和 `SHA256SUMS.txt`。**安装程序未签名**，请在下载目录用 PowerShell 核对 SHA256。
+2. 退出正在运行的 Deskfolk，再运行安装程序。升级沿用原来的设置、通知记录和桌面位置。
+3. 启动 Deskfolk，右键托盘图标打开「设置」。在「跟随」里选择全部助手或只看其中一个。开始一次任务后，查看「本地通知桥」下对应助手的状态。
 
 ```powershell
-# 使用安装包时，按实际安装位置调整路径
+Get-FileHash .\Deskfolk-Setup-1.3.0-x64.exe -Algorithm SHA256
+```
+
+> **已经在用 dsh 插件 0.2.0？** 如果安装目录没变、功能正常，可以继续用。首次接入、使用更早版本、移动了插件目录或需要本次自启动修复时，请为每个使用中的 profile 安装随包插件 `0.2.1`。
+
+## 接入助手
+
+| 助手 | 第一次使用 | 右键小睦查看 |
+| --- | --- | --- |
+| Codex | 自动读取本机工作记录。会话跳转和草稿需要支持深链接的 Windows 桌面版。 | 可用额度 |
+| DeepSeek Harness（dsh） | 按 `desktop` 或 `web` 安装[随包插件](plugins/deskfolk-deepseek-harness/README.md)。 | 根据本机账本估算的余额 |
+| Claude Code | 安装[随包插件](plugins/deskfolk-claude-code/README.md)并重新打开 Claude Code。 | 当前会话的已用比例，需有可用的状态栏数据 |
+
+<p align="center"><img src="docs/images/promo/community-follow.png" width="504" alt="设置示例。跟随全部助手时，可以分别查看 Codex、Claude Code 和 DeepSeek Harness 的接入状态。"></p>
+
+<details>
+<summary><strong>Codex</strong> · 项目归属、版本和审批提醒</summary>
+
+项目归属优先从本地 SQLite 读取，兼容旧版 JSON。思考、工具调用、异步提问、上下文压缩和子代理活动取决于本机日志中的事件。**Codex 日志无法可靠反映权限审批**，请在 Codex 窗口中留意并处理授权。
+
+适配参考了 Windows 桌面版 `26.1218.6710.0` 和本机 CLI `0.180.0-alpha.5.1` 的记录，也用 CLI `0.180.0`、`0.181.0-alpha.22` 离线核对过接口定义。额度优先使用官方 CLI 的只读查询，也可从日志读取。
+
+</details>
+
+<details>
+<summary><strong>DeepSeek Harness</strong> · 安装或升级随包插件 0.2.1</summary>
+
+随包插件负责状态提醒和自启动。**请勿同时启用[独立自启动插件](https://github.com/XiaoFeng7418/deskfolk-dsh-autolaunch)**，以免重复启动。
+
+1. **桌面版**先启动一次，在 **Manage dsh Command…** 注册随附的 `dsh` 命令，再完全退出 Harness。**网页版**先运行一次 `dsh web` 初始化配置，然后停止服务。Web 服务须与桌宠运行在同一台电脑上。
+2. 打开新的 PowerShell 窗口，按安装方式任选下面一条命令。网页版把 `desktop` 换成 `web`。安装在其他目录时请调整路径。
+3. 重新启动 Harness 和 Deskfolk，打开一个会话查看接入状态。「打开 DeepSeek Harness」按钮只尝试启动桌面版，网页用户请回到原网页处理提醒。
+
+```powershell
+# 默认安装目录
 node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-deepseek-harness\setup.mjs" --profile desktop
 
-# 从源码运行时，在仓库根目录执行
+# 使用源码时在仓库根目录执行
 node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop
 ```
 
-重新启动 Harness 和 Deskfolk。使用 npm 版 `dsh@0.3.0-rc.4` 或 `dsh@0.4.0-alpha.1` 时，Node.js 版本需满足 `^24.22.3 || >=26.13.1`。多个 CLI 共存时可用 `--dsh-command` 指定桌面版启动器。安装预览、卸载、运行时验证和自定义目录见[插件指南](plugins/deskfolk-deepseek-harness/README.md)。
+插件需要 Node.js 22 或更高版本。已验证的 Harness 运行时包括 `0.2.1-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5` 和 `0.4.0-alpha.1`。npm 版 `dsh@0.3.0-rc.4` 和 `dsh@0.4.0-alpha.1` 要求 Node.js `^24.22.3 || >=26.13.1`。多个 CLI 共存时可用 `--dsh-command` 指定启动器。安装预览、自定义目录和卸载见[插件指南](plugins/deskfolk-deepseek-harness/README.md)。
 
-接入 Claude Code：安装 Deskfolk 后在 PowerShell 运行下面的命令，然后重新打开 Claude Code。装在其他目录时把路径换成实际安装目录下的 `resources\plugins\deskfolk-claude-code\setup.mjs`；使用源码时在项目根目录运行 `node plugins/deskfolk-claude-code/setup.mjs`。
+</details>
+
+<details>
+<summary><strong>Claude Code</strong> · 安装钩子和状态栏</summary>
+
+需要 Node.js。在 PowerShell 运行下面的命令，再重新打开 Claude Code。自定义安装时请调整路径。使用源码时在仓库根目录运行 `node plugins/deskfolk-claude-code/setup.mjs`。
 
 ```powershell
 node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-claude-code\setup.mjs"
 ```
 
-在设置的“跟随”里可以选择 **全部 / DeepSeek / Codex / Claude Code**，只看你关心的那一个。
+安装脚本会备份原设置并保留已有的其他钩子，默认保留已有状态栏。迁移目录后请重新安装。卸载桌宠前，请先按照[插件指南](plugins/deskfolk-claude-code/README.md)移除钩子。
 
-## 下载安装
+</details>
 
-1. 在[本仓库的发行页](https://github.com/XiaoFeng7418/Deskfolk/releases/latest)下载 Windows x64 安装程序和 `SHA256SUMS.txt`。
-2. 安装程序未签名。可在下载目录打开 PowerShell，运行下方命令，将结果与校验文件中的 SHA256 对照。
-3. 退出正在运行的 Deskfolk，再运行安装程序。升级会沿用原来的设置、通知记录和桌面位置。使用 dsh 时请按上方步骤重装插件。
+## 桌面互动
 
-```powershell
-Get-FileHash .\Deskfolk-Setup-1.2.0-x64.exe -Algorithm SHA256
-```
+<img src="docs/images/promo/deskfolk-typing.gif" alt="小睦在助手运行命令时敲键盘" width="190" align="right">
 
-## 怎么互动
+小睦会在跑命令时敲键盘、改文件时记笔记，任务完成时拉响礼花筒。空闲时，她偶尔也会打个盹，或者给黄瓜浇水。
 
-| 操作 | 反应 |
-| --- | --- |
-| 移动鼠标 | 眼睛、头和身体跟着看 |
-| 左键点击 | 摸头；连点十下会委屈 |
-| 按住拖动 | 把她拎起来晃一晃 |
-| Shift + 左键点击 | 打开“当前项目”，查看待答、授权、子代理和今日小结，可跳转到对应 Codex 会话 |
-| 右键点击她 | 查看当前跟随助手的额度或余额 |
-| 拖入本地文件 | 确认路径后打开 Codex 新对话草稿 |
-| 右键托盘图标 | 设置、当前项目、看晨报、勿扰模式、退出 |
+- **单击**摸摸头，连点十次她会委屈。拖动可以重新摆放，绕着她转三圈会头晕。
+- **Shift + 单击**查看当前项目，**右键**查看额度、用量或余额。
+- **拖入文件**可以先检查路径，再打开一份未发送的 Codex 草稿。
+- **右键托盘图标**可打开设置、当前项目、晨报，切换勿扰模式或退出。
 
-**今日小结** 默认开启，显示当天的项目数、成功完成轮数和观察到的工作时间。并行工作只计一次，待答和系统休眠期间暂停计时。可在“通知与陪伴”里关闭并清除汇总。重新开启后从当前状态开始，跨日按本机时间重置。
+<br clear="right">
 
-**待机漫步和贴边探头** 默认关闭。可选左右 80、160 或 240 px 的活动范围，工作时回到原位。打开贴边后，拖到屏幕的左右或底部边缘即可触发，拖回即可取消。“减少动态效果”会暂停移动。
+设置里可以切换中英文、校服和红色贝雷帽装，也可以关掉彩蛋动作和音乐。待机漫步与贴边探头默认关闭。打开漫步后可选 80、160 或 240 px 的活动范围，开始工作时小睦会回到原位。打开贴边后，拖到屏幕左右或底部边缘即可触发，拖回即可取消。「减少动态效果」会暂停移动。
 
-**额度与余额** 随“跟随”设置切换。Codex 优先使用官方 CLI 的只读额度查询，也可从日志读取。DeepSeek 余额基于 `~/.dsh/storages/cost-meter/ledger.json` 中的最近读数和可核对的官方渠道支出估算。自定义目录请为 Deskfolk 设置相同的 `DSH_HOME`。若外部用量无法可靠计价，会保留账本最近读数。可在 `%APPDATA%\liquid-glass-pet\deepseek-quota.json` 写入 `{"total":25.5,"currency":"CNY"}` 临时指定余额，移除该文件后恢复账本读取。
+## 本地数据
 
-## 隐私
+- **状态提醒**　设置和最近 20 条通知保存在本机。插件通过只监听 `127.0.0.1` 的本地通知桥传递会话标识、工作目录、工具名和状态等信息，不传输提示词、回答、代码或密钥。
+- **今日小结**　默认开启，统计本机当天的项目数、成功完成轮数和观察到的工作时间。并行时只计一次，等待回答和系统休眠期间暂停计时。`recap.json` 只保留统计值和有限数量的去重散列。可在「通知与陪伴」里关闭并清除汇总，重新开启后从当前状态开始。
+- **文件拖放**　一次最多 8 个本地项目，路径合计最多 900 个字符。确认后只把路径填进 Codex 草稿。桌宠不会上传文件、添加附件或发送消息，请在 Codex 中自行选择项目并确认发送。
 
-- 设置和最近通知保存在本机。插件通过仅监听 `127.0.0.1` 的本机接口传递会话标识、工作目录、状态等信息，不传输提示词、回答、代码或密钥。
-- 今日小结的 `recap.json` 只保存当天的统计值和用于去重的有限数量散列，不含原始对话和项目路径。关闭小结不影响通知历史。
-- 拖放一次最多接收 8 个本地项目，路径文字总长最多 900 个字符。请先在系统对话框检查路径。确认后仅将路径交给 Codex 草稿，桌宠不会上传文件、添加附件或发送消息。请在 Codex 里选择项目并决定是否发送。
+<details>
+<summary>DeepSeek 余额的来源和手动设置</summary>
 
-## 开发
+桌宠使用 `~/.dsh/storages/cost-meter/ledger.json` 的最近读数和可核对的官方渠道支出估算余额。外部用量无法可靠计价时，保留账本最近读数。使用自定义目录时，请为 Deskfolk 设置相同的 `DSH_HOME`。
 
-需要 Windows 和 Node.js 24。
+可在 `%APPDATA%\liquid-glass-pet\deepseek-quota.json` 写入 `{"total":25.5,"currency":"CNY"}` 手动指定余额。移除该文件后恢复读取账本。
+
+</details>
+
+## 开发与验证
+
+在 Windows 上使用 Node.js 24。架构和历史记录见[维护交接文档](docs/AGENT_HANDOFF.md)。
 
 ```powershell
 npm ci
-npm run dev        # 开发模式
-npm run typecheck  # TypeScript 检查
-npm test           # 单元测试
-npm run build      # 生产构建
-npm run test:compat # 构建后运行，使用独立临时目录和模拟会话
-npm run dist:win   # 生成安装包到 release/
-node scripts/qa-packaged.mjs # 隔离检查打包后的程序、默认沙箱和本机桥接
+npm run dev         # 开发模式
+npm run typecheck   # 类型检查
+npm test            # 单元测试
+npm run build       # 生产构建
+npm run test:compat # 使用模拟会话验证 Electron 界面和通知桥
+npm run dist:win    # 在 release/ 生成 Windows 安装包
+node scripts/qa-packaged.mjs
 ```
 
-架构、状态规则和验证方法见[维护交接文档](docs/AGENT_HANDOFF.md)。
+如果 Electron 从工作目录启动受限，可将测试运行时复制到系统临时目录。以下命令使用独立配置并保留默认沙箱。
 
-## 说明
+```powershell
+npm run test:compat -- --isolated-runtime
+node scripts/qa-packaged.mjs --isolated-runtime
+```
 
-若叶睦是《BanG Dream!》系列的角色，角色版权归原作方所有。本项目是非官方的粉丝作品。
+若叶睦是《BanG Dream!》系列的角色，角色版权归原作方所有。本项目是非官方粉丝作品。
 
 ---
 
 ## English
 
-**[Download v1.2.0 for Windows x64](https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.2.0/Deskfolk-Setup-1.2.0-x64.exe)** · [Release notes and SHA256 checksums](https://github.com/XiaoFeng7418/Deskfolk/releases/tag/v1.2.0)
+**[Download v1.3.0 for Windows x64](https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.3.0/Deskfolk-Setup-1.3.0-x64.exe)** · [Release notes](https://github.com/XiaoFeng7418/Deskfolk/releases/tag/v1.3.0) · [SHA256 checksums](https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.3.0/SHA256SUMS.txt)
 
-Deskfolk is a small Windows desktop companion featuring a chibi Wakaba Mutsumi. She keeps you company while AI coding agents work, and lets you know when a task starts, when the agent needs your answer, and when the task is done.
+Deskfolk brings Wakaba Mutsumi to your Windows desktop. She types when your coding assistant runs a command and celebrates when a task finishes. **Shift-click** her to see which projects need your attention. This community fork builds on [DeriitoMe/Deskfolk](https://github.com/DeriitoMe/Deskfolk) v1.1.1.
 
-This community fork builds on [DeriitoMe/Deskfolk](https://github.com/DeriitoMe/Deskfolk) v1.1.1. It adds support for newer Codex releases and the dsh 0.4 preview. Shift-click to see active projects and today’s recap. Right-click to check your quota or balance.
+In **Projects**, choose **Pending** to see questions and approvals, **Working** for active sessions or **Issues** for failures and exhausted quotas. Press <kbd>Ctrl</kbd> + <kbd>F</kbd> to search by name or path. Filters update as work progresses and leave the totals and daily recap intact.
 
-The Windows installer is unsigned. Compare its SHA256 hash with `SHA256SUMS.txt` and exit Deskfolk before upgrading. **Harness users must reinstall plugin 0.2.0 for each profile after upgrading.**
+<details>
+<summary>View the English dashboard with four sample projects</summary>
 
-### Connect your agents
+<img src="docs/images/promo/community-projects-en.png" width="800" alt="The English Projects window shows pending, working and completed projects alongside today's recap and agent activity.">
 
-- **Codex** reads local session events and project assignments from SQLite or legacy JSON. The reference versions were Windows Desktop `26.1218.6710.0` and CLI `0.180.0-alpha.5.1`. We also checked the CLI schemas for `0.180.0` and `0.181.0-alpha.22` offline. Session links and drafts require the Windows Codex app. Handle approvals in Codex, as its logs do not reliably expose them.
-- **DeepSeek Harness** uses the [bundled plugin](plugins/deskfolk-deepseek-harness/README.md) version `0.2.0`. We tested runtimes `0.2.1-rc.2`, `0.3.0-rc.4`, `0.3.0-rc.5` and `0.4.0-alpha.1`. The plugin needs Node.js 22 or later. The npm CLI for `0.3.0-rc.4` and `0.4.0-alpha.1` requires Node.js `^24.22.3 || >=26.13.1`. Initialize your profile, then exit Harness. Run `node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop` from the source root or `node setup.mjs --profile desktop` from the installed `resources/plugins/deskfolk-deepseek-harness` directory. Use `web` for the browser profile. Repeat after upgrading the plugin and restart Harness.
-- **Claude Code** uses the [bundled plugin](plugins/deskfolk-claude-code/README.md). Run `node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-claude-code\setup.mjs"` in PowerShell and restart Claude Code.
+</details>
 
-### Use Deskfolk
+### Install and connect
 
-- **Shift-click** the pet for projects, pending questions, Harness approvals, subagent counts and Codex session links. Set **Follow** to All, DeepSeek, Codex or Claude Code to filter the dashboard and quota board.
-- **Click** to pat, drag to reposition or right-click to see quota or balance. The settings include an English interface, the crimson beret outfit, optional idle wandering and edge peeking. Both movement features start off.
-- **Drop files** onto the pet to review up to 8 local paths totaling 900 characters. Confirming opens a new Codex draft containing the paths. Choose a project and send manually. Deskfolk never uploads or attaches files.
-- **Daily recap** starts enabled. It keeps today's totals and a bounded set of hashes locally. Parallel work counts once, waiting and sleep pause the clock, and turning it off clears the recap. The loopback bridge exchanges status and identifiers without prompts, replies, code or credentials.
-- **DeepSeek balance** is an estimate from the local cost meter under `DSH_HOME` (default `~/.dsh`). To override it, save `{"total":25.5,"currency":"CNY"}` in `%APPDATA%\liquid-glass-pet\deepseek-quota.json`. Delete the override to resume ledger readings.
+Check the unsigned installer against `SHA256SUMS.txt` with `Get-FileHash .\Deskfolk-Setup-1.3.0-x64.exe -Algorithm SHA256`. Quit Deskfolk before upgrading. Open Settings from the system tray to switch to English and choose which assistants to follow.
 
-To build from source on Windows with Node.js 24, run `npm ci` followed by `npm run dev` or `npm run dist:win`. Run `npm run typecheck` and `npm test` to check the source. Run `npm run build` before `npm run test:compat` for the isolated Electron integration test.
+- **Codex** uses local session events and project assignments from SQLite or legacy JSON. Session links and drafts require a Windows desktop app that supports deep links. Check Codex for approvals as its logs do not reliably report them.
+- **DeepSeek Harness** uses the [bundled plugin](plugins/deskfolk-deepseek-harness/README.md). Keep `0.2.0` if it works and the path is unchanged. Install `0.2.1` for a new setup, an older plugin, a moved directory or the Windows launch fix. Avoid running the [standalone launcher](https://github.com/XiaoFeng7418/deskfolk-dsh-autolaunch) alongside it.
+- **Claude Code** uses the [bundled hooks](plugins/deskfolk-claude-code/README.md). With Node.js installed, run `node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-claude-code\setup.mjs"` in PowerShell and reopen Claude Code. Adjust the installation path if needed.
 
-Wakaba Mutsumi is a character from the BanG Dream! franchise; all character rights belong to their owners. This is an unofficial fan project.
+<details>
+<summary>DeepSeek Harness setup and tested versions</summary>
+
+Initialize Harness Desktop and register its bundled CLI via **Manage dsh Command…**. Quit Harness completely and open a new PowerShell window. Run the following from the default installation, adjusting the path if necessary.
+
+```powershell
+node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-deepseek-harness\setup.mjs" --profile desktop
+```
+
+For the web profile, initialize and stop `dsh web`, then replace `desktop` with `web`. The web service must run on the same machine as Deskfolk. Repeat for each profile in use and restart Harness and Deskfolk. From source, use `node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop`.
+
+The plugin requires Node.js 22 or later. Tested Harness runtimes are `0.2.1-rc.2`, `0.3.0-rc.4`, `0.3.0-rc.5` and `0.4.0-alpha.1`. The npm CLI for `0.3.0-rc.4` and `0.4.0-alpha.1` requires Node.js `^24.22.3 || >=26.13.1`.
+
+</details>
+
+### Desktop controls and privacy
+
+- **Click** to pat Mutsumi, drag to reposition her or right-click to see Codex quota, Claude Code session usage or an estimated DeepSeek balance. Idle wandering and edge peeking are optional and start off.
+- **Drop files** to review up to 8 paths totaling 900 characters. Confirming opens an unsent Codex draft with the paths. Deskfolk never uploads or attaches files.
+- **Daily recap** starts enabled. It counts parallel work once, pauses during waiting and sleep, and stores only daily totals and a limited set of hashes locally. Turning it off clears the recap. The loopback bridge shares activity metadata without prompts, replies, code or credentials.
+- **DeepSeek balance** comes from the local cost meter under `DSH_HOME` (default `~/.dsh`). To override it, save `{"total":25.5,"currency":"CNY"}` in `%APPDATA%\liquid-glass-pet\deepseek-quota.json`. Delete the override to resume ledger readings.
+
+For development on Windows with Node.js 24, run `npm ci` followed by `npm run dev` or `npm run dist:win`. Run `npm run typecheck` and `npm test` to check the source. Build with `npm run build` before `npm run test:compat`.
+
+Wakaba Mutsumi is a character from the BanG Dream! franchise. All character rights belong to their owners. This is an unofficial fan project.

@@ -24,8 +24,9 @@ Options:
   --dry-run             Show the target and exact argument array; change nothing.
   --help                Show this help.
 
-Desktop: initialize Desktop once, fully quit it, then use the dsh command
-registered by Desktop's “Manage dsh Command…” menu. Reopen after installation.
+Desktop: open Harness and register the bundled CLI via “Manage dsh Command…”.
+Fully quit Harness and open a new terminal before installing. Reopen Harness
+after installation. Use --dsh-command to select a specific desktop launcher.
 `
 
 function requireValue(argv, index) {

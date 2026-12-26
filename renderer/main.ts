@@ -28,6 +28,7 @@ import { mountTitleBar } from './window-chrome';
 import {setupFileDrop} from './file-drop';
 import {isCodexSessionId} from '../shared/codex-session';
 import {setupProjectsView} from './projects-view';
+import {createShortcutOpener} from './settings-shortcuts';
 import {OrbitGesture} from '../shared/orbit-gesture';
 import {RepeatedTouchResponse} from '../shared/touch-response';
 import {OutcomeFeedbackQueue,feedbackDuration,feedbackKind,remindersEnabled,type FeedbackKind} from '../shared/outcome-feedback';
@@ -1101,12 +1102,11 @@ function setupSettingsView(): void {
     finally{toggle.disabled=false;}
   });
   document.querySelector('#open-projects')!.addEventListener('click', () => window.petBridge.openProjects());
-  document.querySelector("#open-codex")!.addEventListener("click", () => {
-    void window.petBridge.openCodex();
-  });
-  document.querySelector("#open-dsh")!.addEventListener("click", () => {
-    void window.petBridge.openDsh();
-  });
+  const openShortcut = createShortcutOpener(window.petBridge, document.querySelector<HTMLElement>('#shortcut-status')!, t);
+  for (const app of ['codex', 'dsh'] as const) {
+    const button = document.querySelector<HTMLButtonElement>('#open-' + app)!;
+    button.addEventListener('click', () => { void openShortcut(app, button); });
+  }
 }
 
 async function start(): Promise<void> {

@@ -2,56 +2,54 @@
 
 这是 Harness 的原生 Cordis 插件组合包。插件监听会话、提问、审批和工具事件，通过带认证的本机桥接把状态交给 Deskfolk。桌宠把这些活动归在 `DeepSeek Harness` 下。
 
-插件 `0.2.0` 声明的 Harness 兼容范围为 `>=0.2.1-rc.2 <=0.4.0-alpha.1`。已分别用 `0.2.1-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5` 和 `0.4.0-alpha.1` 的官方运行时验证。需要包含 DeepSeek Harness 适配器的 Deskfolk。升级旧插件时，请完全退出 Harness，再为实际使用的每个 profile 重新运行安装命令。
+插件 `0.2.1` 声明的 Harness 兼容范围为 `>=0.2.1-rc.2 <=0.4.0-alpha.1`。已分别用 `0.2.1-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5` 和 `0.4.0-alpha.1` 的官方运行时验证。插件需要 Node.js 22 或更高版本。npm 版 `dsh` 另有 Node.js 版本要求，`0.3.0-rc.4` 和 `0.4.0-alpha.1` 均要求 `^24.22.3 || >=26.13.1`。
 
-插件本身要求 Node.js 22 或更高版本。使用 npm 版 `dsh` 时还要满足对应 CLI 的 Node.js 要求，例如 `0.4.0-alpha.1` 要求 `^24.22.3 || >=26.13.1`。桌面版请使用随应用提供的 `dsh` 启动器。
+## 是否需要重装
+
+- 已使用 `0.2.0` 且安装目录没变、功能正常时，可以继续使用。`0.2.1` 补上了 Windows 默认安装路径，在桌宠尚未运行过或原路径已失效时也能找到 `Deskfolk.exe`。要使用这项自启动修复，请重新安装插件。
+- 首次接入、使用更早版本或移动插件目录时，请在每个实际使用的 profile 里运行一次安装命令。桌面版和网页版都在用时，分别为 `desktop` 和 `web` 安装同一个组合包。SDK 和 ACP 使用启动时选定的 profile。
+- **请勿同时启用独立的桌宠自启动插件。** 本组合包已包含自启动功能。若已另装同类插件，请先停用或移除，避免重复启动或绕过桌宠的启动偏好。
 
 ## 安装到实际使用的 profile
 
-在 Deskfolk 项目根目录执行。脚本必须明确选择已有的 profile；桌面版通常使用 `desktop`，浏览器版使用 `web`，SDK/ACP 则使用启动时选定的 profile。
+在 Deskfolk 安装目录下的 `resources/plugins/deskfolk-deepseek-harness/` 打开 PowerShell。使用源码时，进入仓库的 `plugins/deskfolk-deepseek-harness/` 目录。下面的安装和移除命令都在该插件目录运行。可在安装命令末尾加 `--dry-run` 预览目标和参数。
 
-Windows 安装包也会把完整插件放在 Deskfolk 安装目录的 `resources/plugins/deskfolk-deepseek-harness/`。使用安装包时，在该插件目录执行 `node setup.mjs --profile <实际使用的名称>`，或给 `setup.mjs` 指定完整路径。
+### 桌面版
 
-先预览命令：
-
-```powershell
-node plugins/deskfolk-deepseek-harness/setup.mjs --profile web --dry-run
-```
-
-安装到浏览器版：
+1. 打开 Harness Desktop 初始化 profile，在应用菜单 **Manage dsh Command…** 中注册随附的 `dsh` 命令。直接指定启动器路径时可跳过注册。
+2. 完全退出 Harness Desktop。打开新的 PowerShell 窗口，进入插件目录。若 PATH 中还有 npm 版 `dsh`，请使用第二条命令并替换安装路径。两条命令任选其一。
 
 ```powershell
-node plugins/deskfolk-deepseek-harness/setup.mjs --profile web
+node setup.mjs --profile desktop
+node setup.mjs --profile desktop --dsh-command "<Harness 安装目录>/resources/runtime/cli/bin/dsh.cmd"
 ```
 
-先运行 `dsh --version` 确认网页版实际使用的 CLI 满足上面的兼容范围。旧版 CLI 可能允许安装插件，但安装成功不代表旧运行时兼容；`0.1.x` 需要先升级，再用所选 CLI 安装插件并启动 `dsh web`。
+安装后重新启动 Harness Desktop。更多信息见[官方 Desktop 文档](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/apps/desktop/README.md#bundled-command-runtime)。
 
-Harness Web 的插件运行在提供网页服务的主机上。当前桥接只使用本机回环地址，因此该主机必须与 Deskfolk 在同一台电脑；仅在另一台电脑上打开网页不会把远程服务接到本机桌宠。
+### 网页版
 
-安装到桌面版前，先启动 Harness Desktop 一次来初始化 profile，然后完全退出应用。在应用菜单的 **Manage dsh Command…** 中安装其随附的 `dsh` 命令，打开新终端，再执行：
+在运行 Harness Web 服务的电脑上执行 `dsh --version`，确认用于启动服务的 CLI 满足兼容范围。`0.1.x` 需要先升级。首次使用时启动一次 `dsh web` 初始化 profile，随后停止服务。进入插件目录执行以下命令，完成后重新启动 `dsh web`。
 
 ```powershell
-node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop
+node setup.mjs --profile web
 ```
 
-如果 PATH 中还有 npm 安装的 `dsh`，请显式指定桌面版自带的启动器，避免使用不同版本的 CLI：
+网页服务和 Deskfolk 必须在同一台电脑上运行。仅在本机浏览器里打开远程 Harness 网页无法连接本机桌宠。桌宠的“打开 DeepSeek Harness”按钮只会尝试唤起桌面版，网页版用户请在原网页处理提问和审批。
+
+### 检查接入及自定义目录
+
+打开 Deskfolk，选择跟随“全部”或“DeepSeek”。在 Harness 中打开一个会话，查看桌宠设置中最近收到的事件。没有已加载的会话时，插件可能暂时没有事件可发送。历史事件只能说明此前收到过数据。
+
+脚本读取所选 profile 的 `package.json` 来确认目标，然后调用官方的 `dsh plugin --profile <name> add file:<插件目录>`。Harness 管理依赖、写锁、兼容检查和组合包列表，保留用户现有的 `cordis.patch.yml`。
+
+可通过 `--dsh-home` 指定 Harness home，通过 `--profile-dir` 直接指定已有的 `<DSH_HOME>/profiles/<name>`，或通过 `--dsh-command` 指定 `dsh` 启动器。未指定 home 时优先使用环境变量 `DSH_HOME`，默认值为 `~/.dsh`。
 
 ```powershell
-node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop --dsh-command "<Harness 安装目录>/resources/runtime/cli/bin/dsh.cmd"
+node setup.mjs --profile-dir "D:/HarnessHome/profiles/web" --dry-run
+node setup.mjs --profile web --dsh-home "D:/HarnessHome" --dsh-command "D:/Harness/dsh.cmd"
 ```
 
-重新启动所选 Harness 应用和 Deskfolk。Deskfolk 的跟随设置可选“全部”或“DeepSeek”。具体桌面版要求见[官方 Desktop 文档](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/apps/desktop/README.md#bundled-command-runtime)。
-
-脚本读取所选 profile 的 `package.json` 来确认目标，然后调用 Harness 官方的 `dsh plugin --profile <name> add file:<插件目录>`。由 Harness 管理依赖、写锁、兼容检查及组合包列表；用户现有的 `cordis.patch.yml` 保留。没有执行安装脚本时，项目代码不会修改任何 Harness 配置。
-
-可通过 `--dsh-home` 指定 Harness home，通过 `--profile-dir` 直接指定已有的 `<DSH_HOME>/profiles/<name>`，或通过 `--dsh-command` 指定 `dsh` 启动器。未指定 home 时使用环境变量 `DSH_HOME`，否则使用 `~/.dsh`。例如：
-
-```powershell
-node plugins/deskfolk-deepseek-harness/setup.mjs --profile-dir "D:/HarnessHome/profiles/web" --dry-run
-node plugins/deskfolk-deepseek-harness/setup.mjs --profile web --dsh-home "D:/HarnessHome" --dsh-command "D:/Harness/dsh.cmd"
-```
-
-Windows 的 `.cmd`/`.bat` 启动器支持空格、中文及常见路径符号；包含 `%`、双引号或控制字符的参数会被拒绝，以免被命令解释器展开。可换用不含这些字符的插件目录或可执行启动器。
+Windows 的 `.cmd` 和 `.bat` 启动器支持空格、中文及常见路径符号。包含 `%`、双引号或控制字符的参数会被拒绝，以免被命令解释器展开。可换用不含这些字符的插件目录或可执行启动器。
 
 ## 桌宠表现
 
@@ -77,26 +75,24 @@ Windows 的 `.cmd`/`.bat` 启动器支持空格、中文及常见路径符号；
 
 ## 随 Harness 启动桌宠
 
-插件启动 1.5 秒后检查一次 Deskfolk 是否在运行，没在运行就把它拉起来，这样无需额外的启动器进程：
+插件启动 1.5 秒后检查一次 Deskfolk 是否已在运行。
 
 - 用户关掉「随 DeepSeek Harness 启动」（`preferences.json` 的 `startWithDeepSeekHarness: false`），或指定只跟随 Codex 或 Claude Code 时，插件不会启动桌宠。
-- 通过 `%APPDATA%\liquid-glass-pet\bridge.json` 的端口判断是否已在运行，在运行则不重复启动；
-- 用 `explorer.exe` 启动安装器记录的 `Deskfolk.exe`（`launch.json`，缺失时回退到默认安装位置或环境变量 `DESKFOLK_EXE`），桌宠挂在桌面会话下，Harness 退出不会连带结束它；
-- 30 秒冷却锁（`dsh-launch.lock`），多个 Host 同时启动也只拉起一次。
+- 插件通过 `%APPDATA%\liquid-glass-pet\bridge.json` 中的端口判断桌宠是否在运行。如果端口已开放，插件跳过启动。
+- 安装版 Deskfolk 运行时会把可执行文件路径写入 `launch.json`。路径缺失或已失效时，插件依次检查环境变量 `DESKFOLK_EXE`、`%LOCALAPPDATA%\Programs\Deskfolk\Deskfolk.exe`、旧版 `Liquid Glass Pet` 目录和 `C:\Program Files\Deskfolk\Deskfolk.exe`。自定义安装位置的用户可以先手动启动一次桌宠来记录新路径。
+- 插件通过 `explorer.exe` 启动桌宠。Harness 退出后桌宠仍可继续运行。Windows 无法启动 Explorer 时，插件会处理启动错误。`dsh-launch.lock` 记录最近的启动尝试，30 秒内减少重复请求。要确认桌宠已就绪，请查看设置中的「本地通知桥」。
 
 这段逻辑在 `launch-pet.mjs`，用注入的 `run`/`exists`/`probe` 做了单元测试（`launch-pet.test.mjs`），测试不会启动真实桌宠。
 
 ## 移除
 
-完全退出对应 Harness 应用后执行：
+完全退出对应的 Harness 应用后，在插件目录运行以下命令。
 
 ```powershell
-node plugins/deskfolk-deepseek-harness/setup.mjs --profile web --uninstall
+node setup.mjs --profile web --uninstall
 ```
 
-桌面版把 `web` 换成 `desktop`。之后重新启动 Harness。脚本通过官方 `dsh plugin ... remove deskfolk-deepseek-harness` 卸载本组合包。
-
-安装是本地 `file:` 依赖；更新或移动 Deskfolk 目录后，在实际使用的 profile 重新运行安装命令。
+桌面版把 `web` 换成 `desktop`。如安装时指定了 `--dsh-command` 或 `--dsh-home`，卸载时也请指定相同参数。脚本通过官方 `dsh plugin ... remove deskfolk-deepseek-harness` 卸载所选 profile 中的组合包，之后重新启动对应应用。
 
 ## 本机数据范围
 

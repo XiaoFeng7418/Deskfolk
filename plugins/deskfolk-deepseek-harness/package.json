@@ -1,6 +1,6 @@
 {
   "name": "deskfolk-deepseek-harness",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Observe DeepSeek Harness events and send local activity to Deskfolk",
   "type": "module",

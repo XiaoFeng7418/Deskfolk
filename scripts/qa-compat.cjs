@@ -1,4 +1,4 @@
-// After npm run build: npm run test:compat
+// After npm run build: npm run test:compat [-- --isolated-runtime]
 // Run the production renderer, preload, local bridge and main process together.
 const {spawnSync} = require('node:child_process');
 const assert = require('node:assert/strict');
@@ -9,40 +9,35 @@ const {setTimeout: sleep} = require('node:timers/promises');
 // Chromium keeps its profile locked until the process exits. Let Node own the
 // temporary directory so it can remove it even on a failed or aborted run.
 if (!process.versions.electron) {
-  const cache = join(__dirname, '..', '.cache');
-  fs.mkdirSync(cache, {recursive: true});
-  for (const scenario of ['normal', 'damaged']) runScenario(scenario);
+  const runtime = require('./qa-runtime.cjs').prepareRuntime();
+  try {
+    for (const scenario of ['normal', 'damaged']) runScenario(runtime, scenario);
+  } finally {
+    runtime.cleanup();
+  }
   return;
 }
 
-function runScenario(scenario) {
-  const dir = fs.mkdtempSync(join(__dirname, '..', '.cache', 'deskfolk-qa-'));
-  try {
-    const child = spawnSync(require('electron'), [...process.argv.slice(2), '--user-data-dir=' + dir, __filename], {
-      env: {...process.env, TEMP: dir, TMP: dir, TMPDIR: dir, DESKFOLK_QA_DIR: dir, DESKFOLK_QA_CASE: scenario},
-      stdio: 'inherit', timeout: 100_000, windowsHide: true,
-    });
-    if (child.error) throw child.error;
-    if (child.status !== 0 || !fs.existsSync(join(dir, 'passed'))) {
-      throw Error('Electron QA did not complete (exit ' + child.status + ')');
-    }
-  } finally {
-    fs.rmSync(dir, {recursive: true, force: true, maxRetries: 5});
+function runScenario(runtime, scenario) {
+  const {dir, env} = runtime.profile();
+  const child = spawnSync(runtime.exe, ['--user-data-dir=' + dir, __filename], {
+    env: {...env, DESKFOLK_QA_DIR: dir, DESKFOLK_QA_CASE: scenario},
+    stdio: 'inherit', timeout: 100_000, windowsHide: true,
+  });
+  if (child.error) throw child.error;
+  if (child.status !== 0 || !fs.existsSync(join(dir, 'passed'))) {
+    const exit = child.status === null ? child.signal : '0x' + (child.status >>> 0).toString(16);
+    throw Error('Electron QA did not complete (' + scenario + ', exit ' + exit + ')');
   }
 }
 
 const {app, BrowserWindow, dialog, screen} = require('electron');
 const dir = process.env.DESKFOLK_QA_DIR;
-assert(dir, 'Run with npm run test:compat');
-const profile = fs.mkdtempSync(join(dir, 'profile-'));
+assert(dir && process.env.PET_TEST_MODE === '1' && dir === process.env.PET_USER_DATA, 'Run with npm run test:compat');
+assert(!app.commandLine.hasSwitch('no-sandbox'), 'Electron QA requires the default sandbox');
+const profile = dir;
 app.setPath('userData', profile);
 app.setPath('sessionData', profile);
-Object.assign(process.env, {
-  PET_USER_DATA: profile, PET_TEST_MODE: '1', PET_QUOTA_LOG_ONLY: '1',
-  CODEX_HOME: join(profile, 'codex'), DSH_HOME: join(profile, 'dsh'),
-  CLAUDE_CONFIG_DIR: join(profile, 'claude'), DESKFOLK_MORNING_BRIEF_DIR: join(profile, 'brief'),
-});
-delete process.env.ELECTRON_RENDERER_URL;
 const prefsPath = join(profile, 'preferences.json');
 fs.writeFileSync(prefsPath, JSON.stringify({
   language: 'zh-CN', doNotDisturb: true, startWithCodex: false,
@@ -222,11 +217,29 @@ async function run() {
   assert.equal(waiting.projects[0].state, 'approval');
   assert.equal((await bootstrap()).activity.waitingFor, 'approval');
   await until('approval card', () => js(projects, '!!document.querySelector(".projects-card[data-state=approval]")'));
+  // The project list filters must follow live events without hiding global stats.
+  const projectJS = code => js(projects, code);
+  assert(await projectJS('!!document.querySelector(".projects-search")'), 'project search control');
+  await projectJS('document.dispatchEvent(new KeyboardEvent("keydown", {key:"f", ctrlKey:true}))');
+  assert(await projectJS('document.activeElement.matches(".projects-search")'));
+  const search = text => projectJS('document.querySelector(".projects-search").value = ' + JSON.stringify(text) +
+    '; document.querySelector(".projects-search").dispatchEvent(new Event("input"))');
+  await search('CODEX');
+  assert.equal(await projectJS('document.querySelectorAll(".projects-card").length'), 1);
+  assert(await projectJS('!!document.querySelector(".projects-card .projects-link-button")'));
+  await projectJS('document.querySelector("[data-filter=pending]").click()');
+  assert(await projectJS('!!document.querySelector(".projects-empty .projects-reset")'));
+  await search('');
+  assert(await projectJS('!!document.querySelector(".projects-card[data-state=approval]")'));
+  assert.equal(await projectJS('document.querySelectorAll(".projects-card").length'), 1);
+  assert.equal(await projectJS('document.querySelectorAll(".projects-metric-number")[2].innerText'), '2');
   await send('snapshot', {status: 'running', pendingInputs: []});
   const resumed = await dashboard();
   assert.equal(resumed.pendingRequestCount, 0);
   assert.equal(resumed.projects[0].state, 'working');
   assert.equal((await bootstrap()).activity.phase, 'working');
+  await until('resolved project removed from pending', () => projectJS('!!document.querySelector(".projects-empty .projects-reset")'));
+  await projectJS('document.querySelector(".projects-reset").click()');
   await until('resumed card', () => js(projects, '!!document.querySelector(".projects-card[data-state=working]")'));
   await send('turn/end', {reason: 'completed'});
   assert.equal((await bootstrap()).activity.phase, 'idle');

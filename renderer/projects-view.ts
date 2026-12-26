@@ -3,6 +3,7 @@ import {resolveLocale} from '../shared/i18n';
 import type { ProjectDashboardData } from '../shared/types';
 import './projects-view.css';
 import { mountTitleBar } from './window-chrome';
+import {filterProjects, type ProjectFilter} from './project-filter';
 
 type DashboardProject = ProjectDashboardData['projects'][number];
 
@@ -221,6 +222,7 @@ export async function setupProjectsView(): Promise<void> {
   overview.dataset.i18nAria='项目概况';overview.setAttribute('aria-label',t('项目概况'));
   const working = metric('正在工作的项目');
   const pending = metric('待处理提醒');
+  pending.card.classList.add('projects-pending');
   const total = metric('已发现的项目');
   overview.append(working.card, pending.card, total.card);
   const recap = dailyRecap();
@@ -232,13 +234,30 @@ export async function setupProjectsView(): Promise<void> {
 
   const projectsSection = element('section', 'projects-section');
   const projectHeading = element('div', 'projects-section-heading');
+  const resultCount = element('span', 'projects-section-note');
+  resultCount.setAttribute('role', 'status');
   projectHeading.append(
     copy('h2', 'projects-section-title', '项目状态'),
-    copy('span', 'projects-section-note', '同一项目的会话合并显示'),
+    resultCount,
   );
+  const toolbar = element('div', 'projects-toolbar');
+  const filters = element('div', 'projects-filters');
+  filters.setAttribute('role', 'group');
+  filters.dataset.i18nAria = '筛选项目';
+  filters.setAttribute('aria-label', t('筛选项目'));
+  const searchBox = element('div', 'projects-search-box');
+  const search = element('input', 'projects-search');
+  search.type = 'search';
+  search.autocomplete = 'off';
+  search.spellcheck = false;
+  search.setAttribute('aria-keyshortcuts', 'Control+f');
+  const hint = element('kbd', 'projects-search-hint', 'Ctrl F');
+  hint.setAttribute('aria-hidden', 'true');
+  searchBox.append(search, hint);
+  toolbar.append(filters, searchBox);
   const projectList = element('div', 'projects-list');
   projectList.dataset.i18nAria='当前项目列表';projectList.setAttribute('aria-label',t('当前项目列表'));
-  projectsSection.append(projectHeading, projectList);
+  projectsSection.append(projectHeading, toolbar, projectList);
 
   const monitoring = element('section', 'projects-monitor');
   const monitorHeading = element('div', 'projects-section-heading');
@@ -300,6 +319,64 @@ export async function setupProjectsView(): Promise<void> {
     }
   };
 
+  // Keep the controls mounted while new snapshots arrive, including during IME input.
+  let filter: ProjectFilter = 'all';
+  let ordered: DashboardProject[] = [];
+  const labels = {all: '全部', pending: '待处理', working: '工作中', issues: '异常'};
+  const buttons = new Map<ProjectFilter, HTMLButtonElement>();
+  for (const key of Object.keys(labels) as ProjectFilter[]) {
+    const button = copy('button', 'projects-filter', labels[key]);
+    button.type = 'button';
+    button.dataset.filter = key;
+    button.addEventListener('click', () => {
+      filter = key;
+      renderCards();
+    });
+    buttons.set(key, button);
+    filters.append(button);
+  }
+  const renderCards = () => {
+    for (const [key, button] of buttons) button.setAttribute('aria-pressed', String(key === filter));
+    const shown = filterProjects(ordered, filter, search.value);
+    const filtered = filter !== 'all' || !!search.value.trim();
+    setText(resultCount, filtered
+      ? t('显示 {count} / {total} 个项目', {count: shown.length, total: ordered.length})
+      : t('同一项目的会话合并显示'));
+    const fragment = document.createDocumentFragment();
+    for (const project of shown) fragment.append(projectCard(project, openCodexWindow));
+    if (!shown.length) {
+      const empty = element('div', 'projects-empty');
+      if (filtered) {
+        const reset = copy('button', 'projects-link-button projects-reset', '清除筛选');
+        reset.type = 'button';
+        reset.addEventListener('click', () => {
+          filter = 'all';
+          search.value = '';
+          renderCards();
+          search.focus();
+        });
+        empty.append(copy('strong', '', '没有符合条件的项目'), reset);
+      } else {
+        empty.append(copy('strong', '', '还没有可显示的项目'),
+          copy('p', '', '在已接入的 Agent 中开始或继续任务后，这里会更新。'));
+      }
+      fragment.append(empty);
+    }
+    projectList.replaceChildren(fragment);
+  };
+  search.addEventListener('input', renderCards);
+  document.addEventListener('keydown', event => {
+    if (event.isComposing || event.altKey || event.shiftKey || !event.ctrlKey || event.key.toLowerCase() !== 'f') return;
+    event.preventDefault();
+    search.focus();
+    search.select();
+  });
+  const localizeFilters = () => {
+    search.placeholder = t('搜索项目名或路径');
+    search.setAttribute('aria-label', search.placeholder);
+    buttons.get('issues')!.title = t('失败或额度耗尽的项目');
+  };
+  localizeFilters();
   const render = (data: ProjectDashboardData) => {
     if (disposed) return;
     const incomingTime = Date.parse(data.capturedAt);
@@ -309,6 +386,7 @@ export async function setupProjectsView(): Promise<void> {
     if (languageChanged) {
       document.title = t('当前项目') + ' · Deskfolk';
       mountTitleBar(t('当前项目'));
+      localizeFilters();
       projectSignature = undefined;
       eventSignature = undefined;
     }
@@ -332,20 +410,10 @@ export async function setupProjectsView(): Promise<void> {
     const nextProjectSignature = JSON.stringify(data.projects);
     if (nextProjectSignature !== projectSignature) {
       projectSignature = nextProjectSignature;
-      const fragment = document.createDocumentFragment();
-      const ordered = [...data.projects].sort((a, b) =>
+      ordered = [...data.projects].sort((a, b) =>
         STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.name.localeCompare(b.name, locale()),
       );
-      for (const project of ordered) fragment.append(projectCard(project, openCodexWindow));
-      if (!ordered.length) {
-        const empty = element('div', 'projects-empty');
-        empty.append(
-          copy('strong', '', '还没有可显示的项目'),
-          copy('p', '', '在已接入的 Agent 中开始或继续任务后，这里会更新。'),
-        );
-        fragment.append(empty);
-      }
-      projectList.replaceChildren(fragment);
+      renderCards();
     }
 
     setText(monitorState, t(MONITOR_LABELS[data.monitor.state]));

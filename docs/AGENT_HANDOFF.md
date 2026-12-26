@@ -4,6 +4,14 @@
 
 > **兼容分支说明（2026-12-25）** 本文记录 v1.0.0 时期的架构和交接基线。当前分支基于 v1.1.1，接入方式、兼容范围和测试命令见[项目说明](../README.md)与[DeepSeek Harness 插件说明](../plugins/deskfolk-deepseek-harness/README.md)。历史版本号、文件指纹和验证记录仅适用于当时的快照。
 
+## 社区版维护说明（v1.3.0）
+
+社区版从 [stable 分支](https://github.com/XiaoFeng7418/Deskfolk/tree/stable)发布，版本以[发行标签](https://github.com/XiaoFeng7418/Deskfolk/releases)和对应提交中的 `package.json` 为准。以下编号章节保留上游历史记录。
+
+- `renderer/project-filter.ts` 在渲染层筛选项目卡片。待处理看项目的提问或审批状态，工作中看 `workingSessionCount`。两个条件可同时成立。统计和今日小结始终基于筛选前的数据。
+- 生产构建后运行 `npm run test:compat`。打包后运行 `node scripts/qa-packaged.mjs`。指定 `--app-dir <目录>` 可验证从安装包解出的应用，目录内须有 `Deskfolk.exe` 和 `resources/app.asar`。
+- 仅在工作目录中启动 Electron 受限时，可运行 `npm run test:compat -- --isolated-runtime` 和 `node scripts/qa-packaged.mjs --isolated-runtime`。测试将运行时复制到系统临时目录，保留默认沙箱并使用独立配置。该选项不改变发行包。
+
 ## 1. 先读结论
 
 **推荐「本交接入口 + 对应版本的完整源码」，用 Git 标签确定发布基线。**

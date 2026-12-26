@@ -96,6 +96,7 @@ scripts/*
 !scripts/qa-easter-eggs-settings.cjs
 !scripts/qa-language.cjs
 !scripts/qa-compat.cjs
+!scripts/qa-runtime.cjs
 !scripts/qa-packaged.mjs
 !scripts/export-beret-outfit.py
 !scripts/qa-beret-outfit.cjs

@@ -1,41 +1,30 @@
 // Run after a Windows build. The app under test gets a private profile and
 // keeps its normal sandbox settings. No installation or account is required.
+// node scripts/qa-packaged.mjs [--app-dir <unpacked directory>] [--isolated-runtime]
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {join, resolve} from 'node:path';
+import {existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {fileURLToPath} from 'node:url';
+import {prepareRuntime} from './qa-runtime.cjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
-const packed = resolve(root, 'release/win-unpacked');
-const exe = join(packed, 'Deskfolk.exe');
-assert(process.platform === 'win32' && existsSync(exe), 'Build the Windows app first');
-const cache = join(root, '.cache');
-mkdirSync(cache, {recursive: true});
-const profile = mkdtempSync(join(cache, 'packaged-qa-'));
-const file = name => join(profile, name + '.json');
-const exists = name => existsSync(file(name));
-const put = (name, value) => writeFileSync(file(name), JSON.stringify(value));
-const read = name => JSON.parse(readFileSync(file(name), 'utf8'));
-const env = {
-  ...process.env, PET_TEST_MODE: '1', PET_USER_DATA: profile, PET_QUOTA_LOG_ONLY: '1',
-  CODEX_HOME: join(profile, 'codex'), DSH_HOME: join(profile, 'dsh'),
-  CLAUDE_CONFIG_DIR: join(profile, 'claude'), DESKFOLK_MORNING_BRIEF_DIR: join(profile, 'brief'),
-  TEMP: profile, TMP: profile, TMPDIR: profile,
-};
-for (const key of ['ELECTRON_RENDERER_URL', 'ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'ELECTRON_DISABLE_SANDBOX']) {
-  delete env[key];
-}
-
+assert.equal(process.platform, 'win32', 'Packaged QA requires Windows');
+const runtime = prepareRuntime({packaged: true});
 let app;
 try {
+  const {dir: profile, env} = runtime.profile();
+  const file = name => join(profile, name + '.json');
+  const exists = name => existsSync(file(name));
+  const put = (name, value) => writeFileSync(file(name), JSON.stringify(value));
+  const read = name => JSON.parse(readFileSync(file(name), 'utf8'));
   put('preferences', {startWithCodex: false, startWithDeepSeekHarness: false, startWithClaudeCode: false,
     doNotDisturb: true, dailyRecap: false, reducedMotion: true});
   // The renderer's first layout should replace this placeholder with the actual foot anchor.
   put('position', {x: 0, y: 0, footX: 480, footY: 480, probe: true});
-  app = spawn(exe, ['--user-data-dir=' + profile], {cwd: packed, env, windowsHide: true, stdio: 'ignore'});
+  app = spawn(runtime.exe, ['--user-data-dir=' + profile], {
+    cwd: dirname(runtime.exe), env, windowsHide: true, stdio: 'ignore',
+  });
   await once(app, 'spawn');
   const deadline = Date.now() + 45000;
   let healthy = false;
@@ -63,10 +52,13 @@ try {
   assert.equal(app.exitCode, null);
   console.log('PASS: packaged Deskfolk with default sandbox, renderer layout and local bridge');
 } finally {
-  if (app?.pid && app.exitCode === null && app.signalCode === null) {
-    const stopped = once(app, 'exit');
-    app.kill();
-    await stopped;
+  try {
+    if (app?.pid && app.exitCode === null && app.signalCode === null) {
+      const stopped = once(app, 'exit');
+      app.kill();
+      await stopped;
+    }
+  } finally {
+    runtime.cleanup();
   }
-  rmSync(profile, {recursive: true, force: true, maxRetries: 6});
 }
