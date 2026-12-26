@@ -2,11 +2,15 @@
 
 # Deskfolk
 
-住在 Windows 桌面上的若叶睦。她会陪你等 AI 编程助手干活：开始工作、需要你回答、任务完成，她都会告诉你。
+若叶睦住在你的 Windows 桌面上。Codex、DeepSeek Harness（dsh）或 Claude Code 开始工作、等你回复、完成任务时，她会用动作和气泡提醒你。
 
-> 本分支基于 v1.1.1，包含新版 Codex、DeepSeek Harness 和桌面交互改动。[上游 v1.1.1 安装包](https://github.com/DeriitoMe/Deskfolk/releases/tag/v1.1.1) 不含这些改动。请使用本分支的构建，或按[开发说明](#开发)从源码运行。
+**[下载 v1.2.0 · Windows x64](https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.2.0/Deskfolk-Setup-1.2.0-x64.exe)**　·　[发行说明与校验文件](https://github.com/XiaoFeng7418/Deskfolk/releases/tag/v1.2.0)　·　[English](#english)
 
-[接入 Agent](#支持的-agent) · [怎么互动](#怎么互动) · [English](#english)
+这里是 [DeriitoMe/Deskfolk](https://github.com/DeriitoMe/Deskfolk) 的社区维护分支，基于上游 v1.1.1。这个版本适配了新版 Codex 和 dsh 0.4 预览版。**Shift + 单击**可查看各项目的进度、待答问题和今日小结，**右键**可查看额度或余额。
+
+> **DeepSeek Harness 用户**　升级桌宠后，请为每个使用中的 profile [重新安装随包插件 0.2.0](#支持的-agent)。
+
+[下载安装](#下载安装) · [接入 Agent](#支持的-agent) · [怎么互动](#怎么互动) · [隐私](#隐私) · [开发](#开发)
 
 ## 她能做什么
 
@@ -28,21 +32,22 @@
 | Agent | 接入方式 |
 | --- | --- |
 | Codex | 自动读取本机工作记录和项目归属。会话跳转和草稿需要支持深链接的 Windows 桌面版。 |
-| DeepSeek Harness | 使用随本分支打包的 [dsh 插件 0.2.0](plugins/deskfolk-deepseek-harness/README.md)，按所用的 profile 安装。 |
+| DeepSeek Harness | 使用安装包内的 [dsh 插件 0.2.0](plugins/deskfolk-deepseek-harness/README.md)，按所用的 profile 安装。 |
 | Claude Code | 使用随包附带的 [Claude Code 插件](plugins/deskfolk-claude-code/README.md)，需要 Node.js。 |
 
 **Codex** 的适配依据包括 Windows 桌面版 `26.1218.6710.0` 和本机 CLI `0.180.0-alpha.5.1` 的记录。另用 CLI `0.180.0` 和 `0.181.0-alpha.22` 离线核对了接口定义。项目归属优先读取本地 SQLite，兼容旧版 JSON。工作、异步提问、思考、工具调用、上下文压缩和子代理活动依赖本机日志中的实际事件。日志中缺少可靠的 Codex 审批信号，权限操作请在 Codex 内处理。
 
-**DeepSeek Harness** 已分别用 `0.2.1-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5` 和 `0.4.0-alpha.1` 的运行时验证。桌面版先启动一次，安装随附的 `dsh` 命令，再完全退出 Harness。升级旧插件时也要重新安装。下面以桌面版为例，网页版将 `desktop` 换成 `web`。按安装方式任选一条命令。
+**DeepSeek Harness** 已分别用 `0.2.1-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5` 和 `0.4.0-alpha.1` 的运行时验证。插件需要 Node.js 22 或更高版本。先启动一次 Harness 初始化配置。桌面版可在 **Manage dsh Command…** 中注册随附的 `dsh` 命令。完全退出 Harness，打开新的 PowerShell 窗口。按安装方式任选下面一条命令，网页版将 `desktop` 换成 `web`。
 
 ```powershell
-# 从本分支源码根目录运行
-node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop
-# 使用本分支的安装包时，按实际安装位置调整路径
+# 使用安装包时，按实际安装位置调整路径
 node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-deepseek-harness\setup.mjs" --profile desktop
+
+# 从源码运行时，在仓库根目录执行
+node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop
 ```
 
-重新启动 Harness。使用 npm 版 `dsh@0.4.0-alpha.1` 时，Node.js 版本需满足 `^24.22.3 || >=26.13.1`。多个 CLI 共存时可用 `--dsh-command` 指定桌面版启动器。安装预览、卸载、运行时验证和自定义目录见[插件指南](plugins/deskfolk-deepseek-harness/README.md)。
+重新启动 Harness 和 Deskfolk。使用 npm 版 `dsh@0.3.0-rc.4` 或 `dsh@0.4.0-alpha.1` 时，Node.js 版本需满足 `^24.22.3 || >=26.13.1`。多个 CLI 共存时可用 `--dsh-command` 指定桌面版启动器。安装预览、卸载、运行时验证和自定义目录见[插件指南](plugins/deskfolk-deepseek-harness/README.md)。
 
 接入 Claude Code：安装 Deskfolk 后在 PowerShell 运行下面的命令，然后重新打开 Claude Code。装在其他目录时把路径换成实际安装目录下的 `resources\plugins\deskfolk-claude-code\setup.mjs`；使用源码时在项目根目录运行 `node plugins/deskfolk-claude-code/setup.mjs`。
 
@@ -54,9 +59,13 @@ node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-claude-code
 
 ## 下载安装
 
-1. 按下方步骤构建本分支，在 `release/` 找到生成的 Windows x64 安装程序。
-2. 先退出正在运行的 Deskfolk，再运行安装程序。更新安装沿用原有设置、通知记录和桌面位置。
-3. 本地默认构建没有数字签名。请核实文件来源，收到校验值时可用 PowerShell 的 `Get-FileHash -Algorithm SHA256` 核对。
+1. 在[本仓库的发行页](https://github.com/XiaoFeng7418/Deskfolk/releases/latest)下载 Windows x64 安装程序和 `SHA256SUMS.txt`。
+2. 安装程序未签名。可在下载目录打开 PowerShell，运行下方命令，将结果与校验文件中的 SHA256 对照。
+3. 退出正在运行的 Deskfolk，再运行安装程序。升级会沿用原来的设置、通知记录和桌面位置。使用 dsh 时请按上方步骤重装插件。
+
+```powershell
+Get-FileHash .\Deskfolk-Setup-1.2.0-x64.exe -Algorithm SHA256
+```
 
 ## 怎么互动
 
@@ -94,6 +103,7 @@ npm test           # 单元测试
 npm run build      # 生产构建
 npm run test:compat # 构建后运行，使用独立临时目录和模拟会话
 npm run dist:win   # 生成安装包到 release/
+node scripts/qa-packaged.mjs # 隔离检查打包后的程序、默认沙箱和本机桥接
 ```
 
 架构、状态规则和验证方法见[维护交接文档](docs/AGENT_HANDOFF.md)。
@@ -106,16 +116,18 @@ npm run dist:win   # 生成安装包到 release/
 
 ## English
 
+**[Download v1.2.0 for Windows x64](https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.2.0/Deskfolk-Setup-1.2.0-x64.exe)** · [Release notes and SHA256 checksums](https://github.com/XiaoFeng7418/Deskfolk/releases/tag/v1.2.0)
+
 Deskfolk is a small Windows desktop companion featuring a chibi Wakaba Mutsumi. She keeps you company while AI coding agents work, and lets you know when a task starts, when the agent needs your answer, and when the task is done.
 
-- **Agent status at a glance**: working, running commands, editing files, waiting for you and celebrating completed tasks. She switches to full-power work when two or more projects run at once.
+This community fork builds on [DeriitoMe/Deskfolk](https://github.com/DeriitoMe/Deskfolk) v1.1.1. It adds support for newer Codex releases and the dsh 0.4 preview. Shift-click to see active projects and today’s recap. Right-click to check your quota or balance.
 
-**Build and install.** This branch adds compatibility and desktop features to v1.1.1. The [upstream installer](https://github.com/DeriitoMe/Deskfolk/releases/tag/v1.1.1) predates these changes. On Windows with Node.js 24, run `npm ci` followed by `npm run dev` to work from source. Run `npm run dist:win` for an unsigned x64 installer in `release/`. Exit Deskfolk before installing.
+The Windows installer is unsigned. Compare its SHA256 hash with `SHA256SUMS.txt` and exit Deskfolk before upgrading. **Harness users must reinstall plugin 0.2.0 for each profile after upgrading.**
 
 ### Connect your agents
 
 - **Codex** reads local session events and project assignments from SQLite or legacy JSON. The reference versions were Windows Desktop `26.1218.6710.0` and CLI `0.180.0-alpha.5.1`. We also checked the CLI schemas for `0.180.0` and `0.181.0-alpha.22` offline. Session links and drafts require the Windows Codex app. Handle approvals in Codex, as its logs do not reliably expose them.
-- **DeepSeek Harness** uses the [bundled plugin](plugins/deskfolk-deepseek-harness/README.md) version `0.2.0`. We tested runtimes `0.2.1-rc.2`, `0.3.0-rc.4`, `0.3.0-rc.5` and `0.4.0-alpha.1`. The npm CLI for the last version requires Node.js `^24.22.3 || >=26.13.1`. Initialize your profile, then exit Harness. Run `node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop` from the source root or `node setup.mjs --profile desktop` from the installed `resources/plugins/deskfolk-deepseek-harness` directory. Use `web` for the browser profile. Repeat after upgrading the plugin and restart Harness.
+- **DeepSeek Harness** uses the [bundled plugin](plugins/deskfolk-deepseek-harness/README.md) version `0.2.0`. We tested runtimes `0.2.1-rc.2`, `0.3.0-rc.4`, `0.3.0-rc.5` and `0.4.0-alpha.1`. The plugin needs Node.js 22 or later. The npm CLI for `0.3.0-rc.4` and `0.4.0-alpha.1` requires Node.js `^24.22.3 || >=26.13.1`. Initialize your profile, then exit Harness. Run `node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop` from the source root or `node setup.mjs --profile desktop` from the installed `resources/plugins/deskfolk-deepseek-harness` directory. Use `web` for the browser profile. Repeat after upgrading the plugin and restart Harness.
 - **Claude Code** uses the [bundled plugin](plugins/deskfolk-claude-code/README.md). Run `node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-claude-code\setup.mjs"` in PowerShell and restart Claude Code.
 
 ### Use Deskfolk
@@ -126,6 +138,6 @@ Deskfolk is a small Windows desktop companion featuring a chibi Wakaba Mutsumi. 
 - **Daily recap** starts enabled. It keeps today's totals and a bounded set of hashes locally. Parallel work counts once, waiting and sleep pause the clock, and turning it off clears the recap. The loopback bridge exchanges status and identifiers without prompts, replies, code or credentials.
 - **DeepSeek balance** is an estimate from the local cost meter under `DSH_HOME` (default `~/.dsh`). To override it, save `{"total":25.5,"currency":"CNY"}` in `%APPDATA%\liquid-glass-pet\deepseek-quota.json`. Delete the override to resume ledger readings.
 
-Run `npm run typecheck` and `npm test` to check the source. Run `npm run build` before `npm run test:compat` for the isolated Electron integration test.
+To build from source on Windows with Node.js 24, run `npm ci` followed by `npm run dev` or `npm run dist:win`. Run `npm run typecheck` and `npm test` to check the source. Run `npm run build` before `npm run test:compat` for the isolated Electron integration test.
 
 Wakaba Mutsumi is a character from the BanG Dream! franchise; all character rights belong to their owners. This is an unofficial fan project.

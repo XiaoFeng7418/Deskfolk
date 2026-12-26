@@ -1,8 +1,8 @@
 {
   "name": "deskfolk",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
-  "description": "A tiny animated desktop companion with a real-time 3D character",
+  "description": "Deskfolk for Windows tracks Codex, DeepSeek Harness and Claude Code activity on your desktop.",
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
@@ -25,7 +25,7 @@
   "build": {
     "appId": "local.liquidglass.pet",
     "productName": "Deskfolk",
-    "artifactName": "Deskfolk-Setup-${version}.${ext}",
+    "artifactName": "Deskfolk-Setup-${version}-${arch}.${ext}",
     "directories": {
       "output": "release"
     },

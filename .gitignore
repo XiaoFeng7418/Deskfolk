@@ -2,6 +2,11 @@
 # out of a newly initialized repository. Add new public roots deliberately.
 /*
 !/.gitignore
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/windows-check.yml
 !/README.md
 !/package.json
 !/package-lock.json
@@ -91,6 +96,7 @@ scripts/*
 !scripts/qa-easter-eggs-settings.cjs
 !scripts/qa-language.cjs
 !scripts/qa-compat.cjs
+!scripts/qa-packaged.mjs
 !scripts/export-beret-outfit.py
 !scripts/qa-beret-outfit.cjs
 !scripts/qa-beret-outfit-settings.cjs
