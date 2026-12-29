@@ -6,7 +6,7 @@
 
 Deskfolk 使用 Host 端 Cordis 插件观察会话与工具执行。提问和审批由 Harness 处理，Deskfolk 发送结构化活动信息到本机通知桥。此次保留现有 profile、preset、权限与账户设置，安装验证使用隔离目录。
 
-已发布的 Deskfolk `v1.3.0` 安装程序附带插件 `0.2.1`。本次只更新源码插件与测试，没有生成或发布新的安装程序。升级 Harness 后，从本仓库的 `plugins/deskfolk-deepseek-harness` 目录为实际使用的每个 profile 重新安装 `0.2.2`，具体命令见[插件指南](../plugins/deskfolk-deepseek-harness/README.md)。
+Deskfolk `v1.3.1` 安装程序随附插件 `0.2.2`，较早的 `v1.3.0` 安装程序附带插件 `0.2.1`。升级 Harness 后，从新安装目录的 `resources/plugins/deskfolk-deepseek-harness` 或本仓库的 `plugins/deskfolk-deepseek-harness` 目录，为实际使用的每个 profile 重新安装 `0.2.2`，具体命令见[插件指南](../plugins/deskfolk-deepseek-harness/README.md)。
 
 ## 升级指南核对
 
