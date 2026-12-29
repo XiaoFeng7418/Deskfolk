@@ -7,6 +7,7 @@
 !/.github/workflows/
 /.github/workflows/*
 !/.github/workflows/windows-check.yml
+!/.github/workflows/windows-release.yml
 !/README.md
 !/package.json
 !/package-lock.json
@@ -73,6 +74,7 @@ scripts/*
 !scripts/prepare-public-source.py
 !scripts/stage-v42-package.mjs
 !scripts/verify-v42-package.mjs
+!scripts/verify-windows-installer.mjs
 !scripts/qa-v42-*
 !scripts/build-v42-*.py
 !scripts/assemble-v42-*.lua

@@ -1,0 +1,94 @@
+name: Build Windows release assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag with a draft GitHub release
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .cache/release-tools
+          sparse-checkout: scripts/verify-windows-installer.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify the source tag and draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'Expected a stable version tag' }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:RELEASE_TAG -ne "v$version") { throw 'Tag and application version differ' }
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE) { throw 'Cannot read source commit' }
+          $json = gh release view $env:RELEASE_TAG --json isDraft,targetCommitish
+          if ($LASTEXITCODE) { throw 'Cannot read draft release' }
+          $release = $json | ConvertFrom-Json
+          if (-not $release.isDraft) { throw 'This workflow uploads to a draft release' }
+          if ($release.targetCommitish -ne $head) { throw 'Draft target differs from the source tag' }
+      - run: npm ci --no-fund --no-audit
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Build the Windows x64 NSIS installer
+        run: ./node_modules/.bin/electron-builder.cmd --win nsis --publish never --config.electronDist=node_modules/electron/dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Verify all files extracted from the installer
+        run: node .cache/release-tools/scripts/verify-windows-installer.mjs
+      - name: Start the extracted application with its default sandbox
+        shell: pwsh
+        run: |
+          $report = Get-Content release/installer-verification.json -Raw | ConvertFrom-Json
+          node scripts/qa-packaged.mjs --app-dir $report.appDirectory --isolated-runtime
+          if ($LASTEXITCODE) { throw 'Extracted application QA failed' }
+      - name: Test the renderer and bridge
+        run: npm run test:compat -- --isolated-runtime
+      - name: Upload the verified installer and checksums
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $report = Get-Content release/installer-verification.json -Raw | ConvertFrom-Json
+          $json = gh release view $env:RELEASE_TAG --json isDraft,targetCommitish
+          if ($LASTEXITCODE) { throw 'Cannot recheck draft release' }
+          $release = $json | ConvertFrom-Json
+          if (-not $release.isDraft -or $release.targetCommitish -ne (git rev-parse HEAD)) { throw 'Release target or draft state changed during the build' }
+          gh release upload $env:RELEASE_TAG "release/$($report.installerName)" release/SHA256SUMS.txt --clobber
+          if ($LASTEXITCODE) { throw 'Release asset upload failed' }
+          $json = gh release view $env:RELEASE_TAG --json assets
+          if ($LASTEXITCODE) { throw 'Cannot verify uploaded assets' }
+          $assets = ($json | ConvertFrom-Json).assets
+          $installer = @($assets | Where-Object name -eq $report.installerName)
+          if ($installer.Count -ne 1 -or $installer[0].size -ne $report.installerBytes -or $installer[0].digest -ne "sha256:$($report.installerSha256)") { throw 'Uploaded installer does not match the verified payload' }
+          $checksum = @($assets | Where-Object name -eq 'SHA256SUMS.txt')
+          $expectedHash = (Get-FileHash release/SHA256SUMS.txt -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($checksum.Count -ne 1 -or $checksum[0].digest -ne "sha256:$expectedHash") { throw 'Uploaded checksum file differs' }
+          Write-Output "Verified $($report.installerName) and SHA256SUMS.txt on the draft release"
