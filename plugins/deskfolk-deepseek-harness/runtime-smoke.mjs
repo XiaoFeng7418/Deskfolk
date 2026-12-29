@@ -13,6 +13,7 @@ const runtimes = new Map([
   ['0.3.0-rc.4', '4.2.1'],
   ['0.3.0-rc.5', '4.2.1'],
   ['0.4.0-alpha.1', '4.2.2-alpha.3'],
+  ['0.4.1-alpha.1', '4.3.1-alpha.1'],
 ])
 
 const help = `Exercise Deskfolk with the real, pinned Harness runtime in an isolated fixture.
@@ -31,6 +32,7 @@ export async function runRuntimeSmoke(runtimeDirectory) {
   const cordis = runtimes.get(harness)
   assert(cordis, `Unsupported smoke runtime: ${harness}`)
   const splitStore = harness !== '0.2.1-rc.2'
+  const currentContracts = harness === '0.4.1-alpha.1'
   const versions = {
     '@deepseek-ai/cordis': cordis,
     '@deepseek-ai/dsh-scope': harness,
@@ -39,6 +41,11 @@ export async function runRuntimeSmoke(runtimeDirectory) {
     ...(splitStore && {
       '@deepseek-ai/dsh-session-store': harness,
       '@deepseek-ai/dsh-session-data-persisted': harness,
+    }),
+    ...(currentContracts && {
+      '@deepseek-ai/dsh-user-questions': harness,
+      '@deepseek-ai/dsh-agent': harness,
+      '@deepseek-ai/dsh-typert-protocol': harness,
     }),
   }
   const modules = {}
@@ -95,7 +102,9 @@ export async function runRuntimeSmoke(runtimeDirectory) {
     await ctx.plugin(SessionProjectionRegistry)
     // Mount a minimal workingDirectory projection with the event name used by each host.
     const move = splitStore ? 'workspace-root/change' : 'working-directory/change'
-    const directorySchema = require('zod').string().nullable()
+    // Resolve the projection package's own schema dependency even when npm nests it.
+    const projectionRequire = createRequire(require.resolve('@deepseek-ai/dsh-session-projection/package.json'))
+    const directorySchema = projectionRequire('zod').string().nullable()
     await ctx.sessionProjections.register({
       key: 'workingDirectory', stateVersion: 1, stateSchema: directorySchema,
       init: header => header.cwd ?? null,
@@ -104,6 +113,7 @@ export async function runRuntimeSmoke(runtimeDirectory) {
     })
     const agents = new Map()
     ctx.provide('agents', { get: id => agents.get(id), list: () => [...agents.values()] })
+    if (currentContracts) await ctx.plugin(modules['@deepseek-ai/dsh-user-questions'].default)
     const id = 'runtime-smoke-main', meta = { cwd: runtimeRoot }
     let session
     if (splitStore) {
@@ -121,12 +131,26 @@ export async function runRuntimeSmoke(runtimeDirectory) {
     const target = scopeTarget(agent, agent)
     agents.set(agent.id, agent)
     const answer = { answers: [{ id: 'smoke', selected: ['OK'] }] }
-    ctx.on('user-questions/request', async () => answer)
+    let respond = () => answer
+    ctx.on('user-questions/request', async request => respond(request))
     plugin = await ctx.plugin(deskfolk)
     assert.equal(plugin.state, 2) // FiberState.ACTIVE is a type-only const enum.
     await waitFor(() => bodies.some(body => body.event === 'snapshot'))
 
-    await ctx.serial(target, 'agent/created', { agent, source: 'create' })
+    let downstreamCreated = 0
+    ctx.on('agent/created', () => { downstreamCreated++ })
+    assert.equal(await ctx.serial(target, 'agent/created', { agent, source: 'create' }), undefined)
+    assert.equal(downstreamCreated, 1, 'The observer must not claim a serial lifecycle event')
+    if (currentContracts) {
+      let reached = false
+      ctx.on('deskfolk-smoke/bail', () => null)
+      ctx.on('deskfolk-smoke/bail', () => undefined)
+      ctx.on('deskfolk-smoke/bail', () => false)
+      ctx.on('deskfolk-smoke/bail', () => { reached = true })
+      assert.equal(ctx.bail('deskfolk-smoke/bail'), false)
+      assert.equal(await ctx.serial('deskfolk-smoke/bail'), false)
+      assert.equal(reached, false, 'Cordis 4.3 must stop only at the false probe')
+    }
     session.append(move, { cwd: directory })
     agent.status = 'running'
     session.append('turn/start', { turn: 1 })
@@ -138,6 +162,12 @@ export async function runRuntimeSmoke(runtimeDirectory) {
       agent, callId: 'smoke-call', name: 'bash', arguments: { secret: 'PRIVATE_ARGUMENT' },
     }, () => Promise.resolve(result))
     assert.equal(returned, result)
+    const nestedResult = await ctx.waterfall(target, 'tools/execute', {
+      agent, callId: 'program', name: 'run_code', arguments: { code: 'PRIVATE_PROGRAM' },
+    }, () => ctx.waterfall(target, 'tools/execute', {
+      agent, callId: 'program:edit', name: 'edit', arguments: { text: 'PRIVATE_EDIT' },
+    }, () => Promise.resolve(result)))
+    assert.equal(nestedResult, result)
     const request = { agent, questions: [{ id: 'smoke', question: 'PRIVATE_QUESTION' }], wait: { callId: 'smoke-question' } }
     const answered = await ctx.waterfall(target, 'user-questions/request', request, () => {
       throw new Error('The existing answerer should have claimed the request')
@@ -153,7 +183,75 @@ export async function runRuntimeSmoke(runtimeDirectory) {
     await assert.rejects(ctx.waterfall(target, 'tools/execute', {
       agent, callId: 'failed-call', name: 'edit',
     }, () => Promise.reject(rejection)), error => error === rejection)
+
+    // Restart with native waterfalls still in flight. Completion of the old
+    // execution must preserve its result without publishing into the new one.
+    const oldTool = Promise.withResolvers(), oldQuestion = Promise.withResolvers()
+    respond = () => oldQuestion.promise
+    const oldResult = ctx.waterfall(target, 'tools/execute', {
+      agent, callId: 'restart-tool', name: 'pwsh',
+    }, () => oldTool.promise)
+    const oldAnswer = ctx.waterfall(target, 'user-questions/request', {
+      agent, wait: { callId: 'restart-question' }, questions: [],
+    }, () => undefined)
+    await waitFor(() => bodies.some(body => body.event === 'input/required' && body.callId === 'restart-question'))
+    const oldStream = bodies.at(-1).streamId
+    const retainedSignal = plugin.signal, fiberId = plugin.id
+    const restarting = plugin.restart()
+    if (currentContracts) assert.equal(retainedSignal.aborted, true, 'Unloading aborts the retained signal synchronously')
+    await restarting
+    assert.equal(plugin.state, 2)
+    if (currentContracts) {
+      assert.equal(plugin.id, fiberId)
+      assert.equal(plugin.isLive, true)
+      assert.equal(plugin.signal.aborted, false)
+      assert.notEqual(plugin.signal, retainedSignal)
+    }
+    await waitFor(() => bodies.some(body => body.event === 'snapshot' && body.streamId !== oldStream))
+    const newStream = bodies.at(-1).streamId
+    assert.deepEqual(bodies.at(-1).pendingInputs, [])
+    assert.deepEqual(bodies.at(-1).activeTools, [])
+    const newTool = Promise.withResolvers()
+    const newResult = ctx.waterfall(target, 'tools/execute', {
+      agent, callId: 'restart-tool', name: 'write',
+    }, () => newTool.promise)
+    await waitFor(() => bodies.some(body => body.streamId === newStream && body.callId === 'restart-tool'))
+    const countBeforeOldSettlement = bodies.length
+    oldTool.resolve(result); oldQuestion.resolve(answer)
+    assert.equal(await oldResult, result)
+    assert.equal(await oldAnswer, answer)
+    await new Promise(resolve => setTimeout(resolve, 30))
+    assert.equal(bodies.length, countBeforeOldSettlement, 'An unloaded observer must stay silent')
+    newTool.resolve(result)
+    assert.equal(await newResult, result)
+    respond = () => answer
+
+    if (currentContracts) {
+      // The official userQuestions projection folds a continued PTC question.
+      // The inbox and admitting projections represent submitted work.
+      session.append('request/header', { reason: 'initial', header: {
+        config: { provider: 'smoke', model: 'smoke' },
+        tools: [{ name: 'ask_user_question', description: 'PRIVATE_SCHEMA',
+          parameters: { type: 'object', properties: { timeout: { type: 'number' } } } }],
+      } })
+      session.append('tool/ptc-dispatch', { turn: 1, step: 1, callId: 'program-question',
+        subCallId: 'continued-ptc', name: 'ask_user_question',
+        arguments: { questions: [{ id: 'smoke', question: 'PRIVATE_PTC_QUESTION' }] },
+        content: [{ type: 'text', text: JSON.stringify({ pending: true, callId: 'continued-ptc' }) }],
+      })
+      await waitFor(() => bodies.some(body => body.pendingInputs?.some(input => input.id === 'continued-ptc')))
+    }
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    if (currentContracts) {
+      await waitFor(() => bodies.some(body => body.turnComplete && body.pendingInputs?.some(input => input.id === 'continued-ptc')))
+      const beforeLateReply = bodies.length
+      session.append('user/message', { id: 'late-reply', role: 'user',
+        source: { kind: 'user-question-reply', callId: 'continued-ptc', outcome: 'answered' },
+        content: [{ type: 'text', text: JSON.stringify({ answers: [{ id: 'smoke', selected: ['PRIVATE_PTC_ANSWER'] }] }) }],
+      }, { surfaceOp: 'append' })
+      await waitFor(() => bodies.slice(beforeLateReply).some(body => body.event === 'snapshot'
+        && body.turnComplete && body.status === 'idle' && body.pendingInputs.length === 0))
+    }
     agent.status = 'idle'
     ctx.emit(target, 'agent/status', { agent, status: 'idle' })
     await waitFor(() => bodies.some(body => body.event === 'agent/status' && body.status === 'idle' && body.turn === 1))
@@ -168,12 +266,23 @@ export async function runRuntimeSmoke(runtimeDirectory) {
     }
     assert(bodies.some(body => body.event === 'input/required' && body.kind === 'question'))
     assert(bodies.some(body => body.event === 'tool/call' && body.toolName === 'bash'))
+    assert(bodies.some(body => body.event === 'tool/call' && body.callId === 'program:edit'
+      && body.activeTools.some(tool => tool.id === 'program') && body.activeTools.some(tool => tool.id === 'program:edit')))
     assert(bodies.some(body => body.event === 'turn/end' && body.reason === 'completed'))
     const encoded = JSON.stringify(bodies)
-    for (const forbidden of ['PRIVATE_ARGUMENT', 'PRIVATE_QUESTION', 'PRIVATE_PERMISSION', 'PRIVATE_TOOL_FAILURE', 'opaque-private-result']) {
+    for (const forbidden of ['PRIVATE_', 'opaque-private-result']) {
       assert(!encoded.includes(forbidden), 'Private fixture text reached the bridge')
     }
-    await plugin.dispose()
+    const disposalSignal = plugin.signal
+    const disposing = plugin.dispose()
+    if (currentContracts) assert.equal(disposalSignal.aborted, true)
+    await disposing
+    if (currentContracts) {
+      assert.equal(plugin.id, fiberId)
+      assert.equal(plugin.isDisposed, true)
+      const { FiberError } = modules['@deepseek-ai/cordis']
+      await assert.rejects(plugin.restart(), error => FiberError.is(error) && error.code === 'DISPOSED')
+    }
     const countAfterDisposal = bodies.length
     await ctx.waterfall(target, 'tools/execute', { agent, callId: 'after-dispose', name: 'bash' }, () => Promise.resolve(result))
     await new Promise(resolve => setTimeout(resolve, 30))
@@ -184,6 +293,10 @@ export async function runRuntimeSmoke(runtimeDirectory) {
       runtime: versions,
       observedEvents: [...new Set(bodies.map(body => body.event))],
       nativeAnswerAndResultPreserved: true,
+      passiveLifecycleDispatchPreserved: true,
+      nestedProgramExecutionObserved: true,
+      restartPreservedInflightResults: true,
+      ...(currentContracts && { synchronousUnloadSignal: true, nativeContinuedPtcQuestionSettled: true }),
       privateTextAbsent: true,
       unloadRemovedListeners: true,
     }

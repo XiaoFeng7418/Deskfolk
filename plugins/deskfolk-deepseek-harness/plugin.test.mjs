@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HarnessObserver } from './plugin.mjs';
+import { apply, HarnessObserver } from './plugin.mjs';
 import { parseDeepSeekHarnessEnvelope } from '../../electron/deepseek-harness.ts';
 
 function fixture({ header = {}, events = [], active = [] } = {}) {
@@ -21,6 +21,26 @@ function fixture({ header = {}, events = [], active = [] } = {}) {
   const start = (turn = 1) => { observer.state(session); agent.status = 'running'; append('turn/start', { turn }); };
   return { session, agent, sent, observer, append, start, active, ctx };
 }
+
+test('passive listeners never return bail values to the Cordis dispatcher', t => {
+  const listeners = new Map();
+  const cleanup = [];
+  const ctx = {
+    agents: { list: () => [] },
+    on: (event, listener) => { listeners.set(event, listener); },
+    effect: start => { cleanup.push(start()); },
+  };
+  t.after(() => { for (const dispose of cleanup.reverse()) dispose(); });
+  // Cordis 4.3 treats false as a serial/bail result. Internal observation
+  // results must stay private even if an observer later returns a boolean.
+  for (const method of ['state', 'observe', 'publish', 'disposed']) {
+    t.mock.method(HarnessObserver.prototype, method, () => false);
+  }
+  apply(ctx);
+  for (const event of ['session/event', 'agent/created', 'agent/status', 'agent/disposed']) {
+    assert.equal(listeners.get(event)({ agent: { session: {} } }, {}), undefined, event);
+  }
+});
 
 test('adoption and full snapshots forward lifecycle metadata only, with ordered sequences', () => {
   const f = fixture({ events: [

@@ -34,14 +34,14 @@
 Get-FileHash .\Deskfolk-Setup-1.3.0-x64.exe -Algorithm SHA256
 ```
 
-> **已经在用 dsh 插件 0.2.0？** 如果安装目录没变、功能正常，可以继续用。首次接入、使用更早版本、移动了插件目录或需要本次自启动修复时，请为每个使用中的 profile 安装随包插件 `0.2.1`。
+> **Harness 0.4.1-alpha.1 适配已合入源码。** 请从本仓库为每个使用中的 profile 安装插件 `0.2.2`。已发布的 Deskfolk `v1.3.0` 安装程序仍附带插件 `0.2.1`，此次未更新安装程序。较早 Harness 的插件若工作正常，可继续使用。
 
 ## 接入助手
 
 | 助手 | 第一次使用 | 右键小睦查看 |
 | --- | --- | --- |
 | Codex | 自动读取本机工作记录。会话跳转和草稿需要支持深链接的 Windows 桌面版。 | 可用额度 |
-| DeepSeek Harness（dsh） | 按 `desktop` 或 `web` 安装[随包插件](plugins/deskfolk-deepseek-harness/README.md)。 | 根据本机账本估算的余额 |
+| DeepSeek Harness（dsh） | 按 `desktop` 或 `web` 安装[对应版本插件](plugins/deskfolk-deepseek-harness/README.md)。 | 根据本机账本估算的余额 |
 | Claude Code | 安装[随包插件](plugins/deskfolk-claude-code/README.md)并重新打开 Claude Code。 | 当前会话的已用比例，需有可用的状态栏数据 |
 
 <p align="center"><img src="docs/images/promo/community-follow.png" width="504" alt="设置示例。跟随全部助手时，可以分别查看 Codex、Claude Code 和 DeepSeek Harness 的接入状态。"></p>
@@ -56,23 +56,21 @@ Get-FileHash .\Deskfolk-Setup-1.3.0-x64.exe -Algorithm SHA256
 </details>
 
 <details>
-<summary><strong>DeepSeek Harness</strong> · 安装或升级随包插件 0.2.1</summary>
+<summary><strong>DeepSeek Harness</strong> · 安装插件与 0.4.1-alpha.1 适配</summary>
 
 随包插件负责状态提醒和自启动。**请勿同时启用[独立自启动插件](https://github.com/XiaoFeng7418/deskfolk-dsh-autolaunch)**，以免重复启动。
 
+Harness `0.4.1-alpha.1` 请使用源码插件 `0.2.2`，在仓库根目录运行下方源码安装命令。安装程序 `v1.3.0` 中的插件为 `0.2.1`。
+
 1. **桌面版**先启动一次，在 **Manage dsh Command…** 注册随附的 `dsh` 命令，再完全退出 Harness。**网页版**先运行一次 `dsh web` 初始化配置，然后停止服务。Web 服务须与桌宠运行在同一台电脑上。
-2. 打开新的 PowerShell 窗口，按安装方式任选下面一条命令。网页版把 `desktop` 换成 `web`。安装在其他目录时请调整路径。
+2. 打开新的 PowerShell 窗口，在已更新的仓库根目录运行下面的源码安装命令。网页版把 `desktop` 换成 `web`。
 3. 重新启动 Harness 和 Deskfolk，打开一个会话查看接入状态。「打开 DeepSeek Harness」按钮只尝试启动桌面版，网页用户请回到原网页处理提醒。
 
 ```powershell
-# 默认安装目录
-node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-deepseek-harness\setup.mjs" --profile desktop
-
-# 使用源码时在仓库根目录执行
 node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop
 ```
 
-插件需要 Node.js 22 或更高版本。已验证的 Harness 运行时包括 `0.2.1-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5` 和 `0.4.0-alpha.1`。npm 版 `dsh@0.3.0-rc.4` 和 `dsh@0.4.0-alpha.1` 要求 Node.js `^24.22.3 || >=26.13.1`。多个 CLI 共存时可用 `--dsh-command` 指定启动器。安装预览、自定义目录和卸载见[插件指南](plugins/deskfolk-deepseek-harness/README.md)。
+插件需要 Node.js 22 或更高版本。源码插件 `0.2.2` 已验证的 Harness 运行时包括 `0.2.1-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5`、`0.4.0-alpha.1` 和 `0.4.1-alpha.1`。npm 版 `dsh@0.3.0-rc.4`、`dsh@0.4.0-alpha.1` 和 `dsh@0.4.1-alpha.1` 要求 Node.js `^24.22.3 || >=26.13.1`。适配保留 Agent Mode 的嵌套工具动作、PTC 待答与迟到回复提醒。多个 CLI 共存时可用 `--dsh-command` 指定启动器。安装预览、自定义目录和卸载见[插件指南](plugins/deskfolk-deepseek-harness/README.md)。
 
 </details>
 
@@ -165,21 +163,21 @@ In **Projects**, choose **Pending** to see questions and approvals, **Working** 
 Check the unsigned installer against `SHA256SUMS.txt` with `Get-FileHash .\Deskfolk-Setup-1.3.0-x64.exe -Algorithm SHA256`. Quit Deskfolk before upgrading. Open Settings from the system tray to switch to English and choose which assistants to follow.
 
 - **Codex** uses local session events and project assignments from SQLite or legacy JSON. Session links and drafts require a Windows desktop app that supports deep links. Check Codex for approvals as its logs do not reliably report them.
-- **DeepSeek Harness** uses the [bundled plugin](plugins/deskfolk-deepseek-harness/README.md). Keep `0.2.0` if it works and the path is unchanged. Install `0.2.1` for a new setup, an older plugin, a moved directory or the Windows launch fix. Avoid running the [standalone launcher](https://github.com/XiaoFeng7418/deskfolk-dsh-autolaunch) alongside it.
+- **DeepSeek Harness** uses the [plugin](plugins/deskfolk-deepseek-harness/README.md). For Harness `0.4.1-alpha.1`, install plugin `0.2.2` from this repository for each profile in use. The published Deskfolk `v1.3.0` installer still includes plugin `0.2.1`. This adaptation does not include a new app installer. A working plugin for an earlier Harness version can stay in use. Avoid running the [standalone launcher](https://github.com/XiaoFeng7418/deskfolk-dsh-autolaunch) alongside it.
 - **Claude Code** uses the [bundled hooks](plugins/deskfolk-claude-code/README.md). With Node.js installed, run `node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-claude-code\setup.mjs"` in PowerShell and reopen Claude Code. Adjust the installation path if needed.
 
 <details>
 <summary>DeepSeek Harness setup and tested versions</summary>
 
-Initialize Harness Desktop and register its bundled CLI via **Manage dsh Command…**. Quit Harness completely and open a new PowerShell window. Run the following from the default installation, adjusting the path if necessary.
+Initialize Harness Desktop and register its bundled CLI via **Manage dsh Command…**. Quit Harness completely and open a new PowerShell window. For Harness `0.4.1-alpha.1`, update this repository and run the following from its root directory.
 
 ```powershell
-node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-deepseek-harness\setup.mjs" --profile desktop
+node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop
 ```
 
-For the web profile, initialize and stop `dsh web`, then replace `desktop` with `web`. The web service must run on the same machine as Deskfolk. Repeat for each profile in use and restart Harness and Deskfolk. From source, use `node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop`.
+For the web profile, initialize and stop `dsh web`, then replace `desktop` with `web`. The web service must run on the same machine as Deskfolk. Repeat for each profile in use and restart Harness and Deskfolk.
 
-The plugin requires Node.js 22 or later. Tested Harness runtimes are `0.2.1-rc.2`, `0.3.0-rc.4`, `0.3.0-rc.5` and `0.4.0-alpha.1`. The npm CLI for `0.3.0-rc.4` and `0.4.0-alpha.1` requires Node.js `^24.22.3 || >=26.13.1`.
+The plugin requires Node.js 22 or later. Source plugin `0.2.2` has been tested with Harness `0.2.1-rc.2`, `0.3.0-rc.4`, `0.3.0-rc.5`, `0.4.0-alpha.1` and `0.4.1-alpha.1`. The npm CLI for `0.3.0-rc.4`, `0.4.0-alpha.1` and `0.4.1-alpha.1` requires Node.js `^24.22.3 || >=26.13.1`. The adaptation preserves nested tool activity in Agent Mode and native PTC question reminders through late replies.
 
 </details>
 

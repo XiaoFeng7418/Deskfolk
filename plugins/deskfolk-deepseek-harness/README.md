@@ -2,11 +2,14 @@
 
 这是 Harness 的原生 Cordis 插件组合包。插件监听会话、提问、审批和工具事件，通过带认证的本机桥接把状态交给 Deskfolk。桌宠把这些活动归在 `DeepSeek Harness` 下。
 
-插件 `0.2.1` 声明的 Harness 兼容范围为 `>=0.2.1-rc.2 <=0.4.0-alpha.1`。已分别用 `0.2.1-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5` 和 `0.4.0-alpha.1` 的官方运行时验证。插件需要 Node.js 22 或更高版本。npm 版 `dsh` 另有 Node.js 版本要求，`0.3.0-rc.4` 和 `0.4.0-alpha.1` 均要求 `^24.22.3 || >=26.13.1`。
+源码插件 `0.2.2` 声明的 Harness 兼容范围为 `>=0.2.1-rc.2 <=0.4.1-alpha.1`。已分别用 `0.2.1-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5`、`0.4.0-alpha.1` 和 `0.4.1-alpha.1` 的官方运行时验证。插件需要 Node.js 22 或更高版本。npm 版 `dsh` 另有 Node.js 版本要求，`0.3.0-rc.4`、`0.4.0-alpha.1` 和 `0.4.1-alpha.1` 均要求 `^24.22.3 || >=26.13.1`。
+
+已发布的 Deskfolk `v1.3.0` 安装程序仍附带插件 `0.2.1`。使用 Harness `0.4.1-alpha.1` 时，请从本仓库源码目录安装 `0.2.2`。此次适配未发布新的桌宠安装程序。
 
 ## 是否需要重装
 
-- 已使用 `0.2.0` 且安装目录没变、功能正常时，可以继续使用。`0.2.1` 补上了 Windows 默认安装路径，在桌宠尚未运行过或原路径已失效时也能找到 `Deskfolk.exe`。要使用这项自启动修复，请重新安装插件。
+- 升级到 Harness `0.4.1-alpha.1` 时，请从源码目录为每个使用中的 profile 重新安装插件 `0.2.2`。本版显式丢弃被动事件监听器的返回值，适配 Cordis 4.3 的 bail/serial 契约，并扩展了原生运行时回归测试。
+- 使用较早 Harness 且原插件工作正常时，可以继续使用。`0.2.1` 已补上 Windows 默认安装路径，在桌宠尚未运行过或原路径已失效时也能找到 `Deskfolk.exe`。`0.2.2` 包含该修复。
 - 首次接入、使用更早版本或移动插件目录时，请在每个实际使用的 profile 里运行一次安装命令。桌面版和网页版都在用时，分别为 `desktop` 和 `web` 安装同一个组合包。SDK 和 ACP 使用启动时选定的 profile。
 - **请勿同时启用独立的桌宠自启动插件。** 本组合包已包含自启动功能。若已另装同类插件，请先停用或移除，避免重复启动或绕过桌宠的启动偏好。
 
@@ -71,6 +74,8 @@ Windows 的 `.cmd` 和 `.bat` 启动器支持空格、中文及常见路径符�
 
 插件优先调用 `getProjections`，旧版回退到 `snapshot`，从 `userQuestions` 和 `workingDirectory` 读取可恢复的提问及当前本机目录。投影出错时会忽略该项的旧值。插件把工具结果、用户回答和错误原样交还 Harness。桥接异步发送，Deskfolk 关闭或暂时无法连接时不会阻塞模型和工具执行。连续 20 秒失联后，Deskfolk 清理该会话的工作和提醒。连接恢复后，新快照会同步当前状态。
 
+Harness `0.4.1-alpha.1` 默认的 Agent Mode 使用 `run_code`。插件继续在 `tools/execute` 执行管线观察外层和内层工具，并分别保留调用 ID。继续执行中的 PTC 提问仍由原生 `userQuestions` 投影恢复。新增的 `inbox` 和 `admitting` 投影描述提交与接纳流程，插件只从原生提问与审批事件生成待答提醒。17 项升级指南的核对记录见[适配说明](../../docs/deepseek-harness-0.4.1-alpha.1.md)。
+
 余额由 Deskfolk 桌面端读取。默认账本位于 `~/.dsh/storages/cost-meter/ledger.json`。如果 Harness 使用自定义目录，启动 Deskfolk 时也要设置相同的 `DSH_HOME`。桌宠根据最近一次账户余额和此后的官方渠道支出估算余额，有分渠道明细时会排除第三方网关与套餐。若 `external_usage.json` 中的同账户外部用量无法可靠计价，桌宠保留账本最近一次余额。桌宠不会把事件中的 token 数量换算成剩余额度。
 
 ## 随 Harness 启动桌宠
@@ -119,7 +124,7 @@ node plugins/deskfolk-deepseek-harness/setup-smoke.mjs dsh web
 node plugins/deskfolk-deepseek-harness/setup-smoke.mjs "<Harness 安装目录>/resources/runtime/cli/bin/dsh.cmd" desktop
 ```
 
-还可用四个版本的官方运行时逐个验证。以下 PowerShell 脚本将依赖和 npm 缓存放在 Git 忽略的 `.cache` 目录中。
+还可用五个版本的官方运行时逐个验证。以下 PowerShell 脚本将精确版本依赖和 npm 缓存放在 Git 忽略的 `.cache` 目录中。它只安装测试会用到的运行时包，使用 `--legacy-peer-deps` 避免引入完整应用的 peer 依赖。
 
 ```powershell
 $versions = [ordered]@{
@@ -127,6 +132,7 @@ $versions = [ordered]@{
   '0.3.0-rc.4' = '4.2.1'
   '0.3.0-rc.5' = '4.2.1'
   '0.4.0-alpha.1' = '4.2.2-alpha.3'
+  '0.4.1-alpha.1' = '4.3.1-alpha.1'
 }
 foreach ($v in $versions.Keys) {
   $dir = ".cache/harness-runtime-smoke/$v"
@@ -134,15 +140,18 @@ foreach ($v in $versions.Keys) {
   if ($v -ne '0.2.1-rc.2') {
     $modules += 'error', 'llm', 'session-data', 'session-data-persisted', 'session-persistence', 'session-store'
   }
+  if ($v -eq '0.4.1-alpha.1') {
+    $modules += 'agent', 'tools', 'typert-protocol', 'user-questions'
+  }
   $packages = $modules | ForEach-Object { "@deepseek-ai/dsh-$_@$v" }
-  npm --cache .cache/npm-harness-runtime install --prefix $dir --ignore-scripts --no-audit --no-fund --package-lock=false --legacy-peer-deps "@deepseek-ai/cordis@$($versions[$v])" @packages
+  npm --cache .cache/npm-harness-runtime install --prefix $dir --ignore-scripts --no-audit --no-fund --package-lock=false --save-exact --legacy-peer-deps "@deepseek-ai/cordis@$($versions[$v])" @packages
   if ($LASTEXITCODE) { throw "安装运行时 $v 失败" }
   node plugins/deskfolk-deepseek-harness/runtime-smoke.mjs --runtime-dir $dir
   if ($LASTEXITCODE) { throw "验证运行时 $v 失败" }
 }
 ```
 
-该验证把插件挂入真正的 Cordis、SessionStore 和 SessionProjectionRegistry，用测试 Agent 注册表、工作目录投影和测试回答器触发生命周期、目录切换、权限、提问、工具及完成事件，检查返回值和错误保持原样、私密正文未进入桥接、卸载后监听器已移除。它只创建临时本机测试接收端，结束后关闭连接与定时器并删除测试桥接文件。测试不启动真实 Harness 应用，不修改用户 profile，不调用模型。
+该验证把插件挂入真正的 Cordis、SessionStore 和 SessionProjectionRegistry，用测试 Agent 注册表、工作目录投影和测试回答器触发生命周期、目录切换、权限、提问、嵌套工具及完成事件。它检查返回值和错误保持原样、被动监听允许后续监听器执行、重启前未完成的调用正常返回、旧执行不向新流发送事件，以及卸载后监听器已移除。`0.4.1-alpha.1` 还挂载官方 UserQuestionService，验证 PTC 提问在回合完成后继续待答及迟到回复解除，并检查 Cordis 同步中止信号与 FiberError 契约。测试只创建临时本机接收端，结束后关闭连接与定时器并删除测试桥接文件，不启动真实 Harness 应用、不修改用户 profile、不调用模型。
 
 以下链接固定在历史版本 `0.2.1-rc.2` 的[源码提交](https://github.com/deepseek-ai/deepseek-harness/tree/687f282e8625c6b8d11ff58211a90524be2e4317)。新版会话存储已拆分为多个包，具体组合见上面的运行时验证。
 

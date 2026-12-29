@@ -15,6 +15,7 @@ on:
       - electron/**
       - shared/**
       - plugins/**/*.mjs
+      - plugins/deskfolk-deepseek-harness/package.json
 
 permissions:
   contents: read
@@ -43,3 +44,46 @@ jobs:
         run: node scripts/qa-packaged.mjs
       - name: Test the renderer and the bridge
         run: npm run test:compat
+  harness-runtime:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - harness: 0.2.1-rc.2
+            cordis: 4.0.5
+          - harness: 0.3.0-rc.4
+            cordis: 4.2.1
+          - harness: 0.3.0-rc.5
+            cordis: 4.2.1
+          - harness: 0.4.0-alpha.1
+            cordis: 4.2.2-alpha.3
+          - harness: 0.4.1-alpha.1
+            cordis: 4.3.1-alpha.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Install the pinned official runtime
+        shell: pwsh
+        env:
+          HARNESS_VERSION: ${{ matrix.harness }}
+          CORDIS_VERSION: ${{ matrix.cordis }}
+        run: |
+          $modules = 'scope', 'session', 'session-projection'
+          if ($env:HARNESS_VERSION -ne '0.2.1-rc.2') {
+            $modules += 'error', 'llm', 'session-data', 'session-data-persisted', 'session-persistence', 'session-store'
+          }
+          if ($env:HARNESS_VERSION -eq '0.4.1-alpha.1') {
+            $modules += 'agent', 'tools', 'typert-protocol', 'user-questions'
+          }
+          $packages = $modules | ForEach-Object { "@deepseek-ai/dsh-$_@$env:HARNESS_VERSION" }
+          npm install --prefix .cache/harness-runtime-smoke --ignore-scripts --no-audit --no-fund --package-lock=false --save-exact --legacy-peer-deps "@deepseek-ai/cordis@$env:CORDIS_VERSION" @packages
+          if ($LASTEXITCODE) { throw 'Harness runtime installation failed' }
+      - name: Test the native lifecycle and waterfalls
+        run: node plugins/deskfolk-deepseek-harness/runtime-smoke.mjs --runtime-dir .cache/harness-runtime-smoke

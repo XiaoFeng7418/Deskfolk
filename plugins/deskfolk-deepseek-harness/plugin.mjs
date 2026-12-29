@@ -205,7 +205,10 @@ export class HarnessObserver {
 export function apply(ctx) {
   const sender = createSender();
   const observer = new HarnessObserver(ctx, body => sender.send(body));
-  const watch = (event, fn, options = {}) => ctx.on(event, (...args) => safe(() => fn(...args)), { global: true, ...options });
+  // Cordis 4.3 also bails on false. Passive listeners never claim an event.
+  const watch = (event, fn, options = {}) => ctx.on(event, (...args) => {
+    safe(() => fn(...args));
+  }, { global: true, ...options });
   watch('session/event', (session, event) => observer.observe(session, event));
   watch('agent/created', ({ agent }) => { observer.state(agent.session); });
   watch('agent/status', ({ agent }) => observer.publish(observer.state(agent.session), 'agent/status'));

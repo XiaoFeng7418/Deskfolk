@@ -30,6 +30,22 @@ test('actual running commands continue typing; fast file edits retain a short vi
   assert.equal(t.current(13_000 + DEEPSEEK_TOOL_MIN_HOLD_MS, working), null);
 });
 
+test('PTC program wrappers preserve individual nested tool gestures', () => {
+  const t = setup();
+  t.observe(raw('tool/call', 2, { callId: 'program', toolName: 'run_code' }), 0);
+  assert.equal(t.current(1, working), null);
+  t.observe(raw('tool/call', 3, { callId: 'program:edit', toolName: 'edit' }), 10);
+  assert.equal(t.current(11, working), 'write');
+  t.observe(raw('tool/result', 4, { callId: 'program:edit', toolName: 'edit' }), 20);
+  assert.equal(t.current(21, working), 'write');
+  t.observe(raw('tool/call', 5, { callId: 'program:pwsh', toolName: 'pwsh' }), 30);
+  assert.equal(t.current(31, working), 'type');
+  t.observe(raw('tool/result', 6, { callId: 'program:pwsh', toolName: 'pwsh' }), 5_000);
+  assert.equal(t.current(5_001, working), null);
+  t.observe(raw('tool/result', 7, { callId: 'program', toolName: 'run_code' }), 5_010);
+  assert.equal(t.current(5_011, working), null);
+});
+
 test('missing execution start, unadopted sessions and child agents cannot manufacture poses', () => {
   const t = new DeepSeekToolTracker();
   assert.equal(t.observe(raw('tool/call', 1, { callId: 'b', toolName: 'bash' }), 0), false);
