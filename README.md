@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/images/promo/community.png" alt="Deskfolk 社区版 · 小睦在桌面，帮你看进度。支持 Windows x64 上的 Codex、DeepSeek Harness 和 Claude Code。"></p>
 
 <p align="center">
-  <strong><a href="https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.3.1/Deskfolk-Setup-1.3.1-x64.exe">下载 v1.3.1 · Windows x64</a></strong>　·　<a href="https://github.com/XiaoFeng7418/Deskfolk/releases/tag/v1.3.1">发行说明</a>　·　<a href="https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.3.1/SHA256SUMS.txt">SHA256</a>　·　<a href="#english">English</a>
+  <strong><a href="https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.3.2/Deskfolk-Setup-1.3.2-x64.exe">下载 v1.3.2 · Windows x64</a></strong>　·　<a href="https://github.com/XiaoFeng7418/Deskfolk/releases/tag/v1.3.2">发行说明</a>　·　<a href="https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.3.2/SHA256SUMS.txt">SHA256</a>　·　<a href="#english">English</a>
 </p>
 
 # Deskfolk 社区版
@@ -11,6 +11,8 @@
 此社区版基于 [DeriitoMe/Deskfolk](https://github.com/DeriitoMe/Deskfolk) v1.1.1，由本仓库的 `stable` 分支持续维护。感谢原作者和贡献者。
 
 [安装与升级](#安装与升级) · [接入助手](#接入助手) · [桌面互动](#桌面互动) · [本地数据](#本地数据) · [开发与验证](#开发与验证)
+
+**v1.3.2 更新**　验证 DeepSeek Harness `0.4.1-alpha.2` 与 npm 主线 `0.4.0-rc.2`，修复 Claude Code 旧轮次事件误解除新提问的问题。项目页的操作提示、实时刷新的键盘焦点和启动按钮状态也更加稳定。
 
 ## 哪些项目在等我？
 
@@ -31,10 +33,10 @@
 3. 启动 Deskfolk，右键托盘图标打开「设置」。在「跟随」里选择全部助手或只看其中一个。开始一次任务后，查看「本地通知桥」下对应助手的状态。
 
 ```powershell
-Get-FileHash .\Deskfolk-Setup-1.3.1-x64.exe -Algorithm SHA256
+Get-FileHash .\Deskfolk-Setup-1.3.2-x64.exe -Algorithm SHA256
 ```
 
-> **Deskfolk v1.3.1 随附 Harness 插件 0.2.2。** 升级到 Harness `0.4.1-alpha.1` 后，请用新安装目录中的脚本，为每个使用中的 profile 重新安装插件。较早的 Deskfolk `v1.3.0` 安装程序附带插件 `0.2.1`。较早 Harness 的插件若工作正常，可继续使用。
+> **Deskfolk v1.3.2 随附 Harness 插件 0.2.3。** 已验证 Harness `0.4.1-alpha.2` 和 `0.4.0-rc.2`。安装包更新不会自动改动 Harness profile，需要同步兼容声明时，请用新安装目录中的脚本为每个使用中的 profile 重装插件。`v1.3.1` 随附插件 `0.2.2`，本轮未改动插件的生产事件逻辑。继续使用较早受支持 Harness 且接入正常时可保留现有插件，升级到 `0.4.1-alpha.2` 请重装 `0.2.3` 更新兼容声明。
 
 ## 接入助手
 
@@ -56,11 +58,11 @@ Get-FileHash .\Deskfolk-Setup-1.3.1-x64.exe -Algorithm SHA256
 </details>
 
 <details>
-<summary><strong>DeepSeek Harness</strong> · 安装插件与 0.4.1-alpha.1 适配</summary>
+<summary><strong>DeepSeek Harness</strong> · 安装插件与 0.4.1-alpha.2 兼容</summary>
 
 随包插件负责状态提醒和自启动。**请勿同时启用[独立自启动插件](https://github.com/XiaoFeng7418/deskfolk-dsh-autolaunch)**，以免重复启动。
 
-Harness `0.4.1-alpha.1` 请使用 Deskfolk `v1.3.1` 随附的插件 `0.2.2`。升级桌宠后仍需为使用中的 Harness profile 运行一次安装脚本。
+Deskfolk `v1.3.2` 随附插件 `0.2.3`，兼容声明扩展到 Harness `0.4.1-alpha.2`。需要更新已安装的插件时，请为使用中的 Harness profile 分别运行安装脚本。
 
 1. **桌面版**先启动一次，在 **Manage dsh Command…** 注册随附的 `dsh` 命令，再完全退出 Harness。**网页版**先运行一次 `dsh web` 初始化配置，然后停止服务。Web 服务须与桌宠运行在同一台电脑上。
 2. 打开新的 PowerShell 窗口，运行下面的命令。自定义安装时请调整 Deskfolk 路径。网页版把 `desktop` 换成 `web`。
@@ -70,7 +72,7 @@ Harness `0.4.1-alpha.1` 请使用 Deskfolk `v1.3.1` 随附的插件 `0.2.2`。�
 node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-deepseek-harness\setup.mjs" --profile desktop
 ```
 
-使用源码时，在仓库根目录运行 `node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop`。插件需要 Node.js 22 或更高版本。插件 `0.2.2` 已验证的 Harness 运行时包括 `0.2.1-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5`、`0.4.0-alpha.1` 和 `0.4.1-alpha.1`。npm 版 `dsh@0.3.0-rc.4`、`dsh@0.4.0-alpha.1` 和 `dsh@0.4.1-alpha.1` 要求 Node.js `^24.22.3 || >=26.13.1`。适配保留 Agent Mode 的嵌套工具动作、PTC 待答与迟到回复提醒。多个 CLI 共存时可用 `--dsh-command` 指定启动器。安装预览、自定义目录和卸载见[插件指南](plugins/deskfolk-deepseek-harness/README.md)。
+使用源码时，在仓库根目录运行 `node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop`。插件需要 Node.js 22 或更高版本。插件 `0.2.3` 已验证的 Harness 运行时包括 `0.2.1-rc.2`、`0.3.0-rc.4`、`0.3.0-rc.5`、`0.4.0-alpha.1`、`0.4.0-rc.2`、`0.4.1-alpha.1` 和 `0.4.1-alpha.2`。近期 npm 版 dsh 要求 Node.js `^24.22.3 || >=26.13.1`，安装前请核对所用版本的要求。适配保留 Agent Mode 的嵌套工具动作、PTC 待答与迟到回复提醒，也验证了新版追加拒绝和[删除流程中的原生 Agent 释放清理](docs/deepseek-harness-0.4.1-alpha.2.md)。多个 CLI 共存时可用 `--dsh-command` 指定启动器。安装预览、自定义目录和卸载见[插件指南](plugins/deskfolk-deepseek-harness/README.md)。
 
 </details>
 
@@ -145,9 +147,11 @@ node scripts/qa-packaged.mjs --isolated-runtime
 
 ## English
 
-**[Download v1.3.1 for Windows x64](https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.3.1/Deskfolk-Setup-1.3.1-x64.exe)** · [Release notes](https://github.com/XiaoFeng7418/Deskfolk/releases/tag/v1.3.1) · [SHA256 checksums](https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.3.1/SHA256SUMS.txt)
+**[Download v1.3.2 for Windows x64](https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.3.2/Deskfolk-Setup-1.3.2-x64.exe)** · [Release notes](https://github.com/XiaoFeng7418/Deskfolk/releases/tag/v1.3.2) · [SHA256 checksums](https://github.com/XiaoFeng7418/Deskfolk/releases/download/v1.3.2/SHA256SUMS.txt)
 
 Deskfolk brings Wakaba Mutsumi to your Windows desktop. She types when your coding assistant runs a command and celebrates when a task finishes. **Shift-click** her to see which projects need your attention. This community fork builds on [DeriitoMe/Deskfolk](https://github.com/DeriitoMe/Deskfolk) v1.1.1.
+
+**New in v1.3.2**　Verified DeepSeek Harness `0.4.1-alpha.2` and the npm mainline `0.4.0-rc.2`. Delayed Claude Code events from an identified older prompt no longer clear a newer question. Project updates preserve keyboard focus and in-progress launch buttons, and earlier operations no longer overwrite newer feedback.
 
 In **Projects**, choose **Pending** to see questions and approvals, **Working** for active sessions or **Issues** for failures and exhausted quotas. Press <kbd>Ctrl</kbd> + <kbd>F</kbd> to search by name or path. Filters update as work progresses and leave the totals and daily recap intact.
 
@@ -160,16 +164,16 @@ In **Projects**, choose **Pending** to see questions and approvals, **Working** 
 
 ### Install and connect
 
-Check the unsigned installer against `SHA256SUMS.txt` with `Get-FileHash .\Deskfolk-Setup-1.3.1-x64.exe -Algorithm SHA256`. Quit Deskfolk before upgrading. Open Settings from the system tray to switch to English and choose which assistants to follow.
+Check the unsigned installer against `SHA256SUMS.txt` with `Get-FileHash .\Deskfolk-Setup-1.3.2-x64.exe -Algorithm SHA256`. Quit Deskfolk before upgrading. Open Settings from the system tray to switch to English and choose which assistants to follow.
 
 - **Codex** uses local session events and project assignments from SQLite or legacy JSON. Session links and drafts require a Windows desktop app that supports deep links. Check Codex for approvals as its logs do not reliably report them.
-- **DeepSeek Harness** uses the [plugin](plugins/deskfolk-deepseek-harness/README.md). Deskfolk `v1.3.1` bundles plugin `0.2.2` for Harness `0.4.1-alpha.1`. After upgrading Deskfolk, run the bundled setup script again for each profile in use. The earlier Deskfolk `v1.3.0` installer includes plugin `0.2.1`. A working plugin for an earlier Harness version can stay in use. Avoid running the [standalone launcher](https://github.com/XiaoFeng7418/deskfolk-dsh-autolaunch) alongside it.
+- **DeepSeek Harness** uses the [plugin](plugins/deskfolk-deepseek-harness/README.md). Deskfolk `v1.3.2` bundles plugin `0.2.3`, verified with Harness `0.4.1-alpha.2` and `0.4.0-rc.2`. To update an installed profile, run the bundled setup script again for each profile in use. Deskfolk `v1.3.1` bundles plugin `0.2.2`. This update preserves its production event logic. A working installation on an earlier supported Harness can stay in use. When upgrading to `0.4.1-alpha.2`, reinstall plugin `0.2.3` to update its compatibility declaration. Avoid running the [standalone launcher](https://github.com/XiaoFeng7418/deskfolk-dsh-autolaunch) alongside it.
 - **Claude Code** uses the [bundled hooks](plugins/deskfolk-claude-code/README.md). With Node.js installed, run `node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-claude-code\setup.mjs"` in PowerShell and reopen Claude Code. Adjust the installation path if needed.
 
 <details>
 <summary>DeepSeek Harness setup and tested versions</summary>
 
-Initialize Harness Desktop and register its bundled CLI via **Manage dsh Command…**. Quit Harness completely and open a new PowerShell window. After installing Deskfolk `v1.3.1`, run the following. Adjust the path for a custom installation.
+Initialize Harness Desktop and register its bundled CLI via **Manage dsh Command…**. Quit Harness completely and open a new PowerShell window. After installing Deskfolk `v1.3.2`, run the following. Adjust the path for a custom installation.
 
 ```powershell
 node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-deepseek-harness\setup.mjs" --profile desktop
@@ -177,7 +181,7 @@ node "$env:LOCALAPPDATA\Programs\Deskfolk\resources\plugins\deskfolk-deepseek-ha
 
 For the web profile, initialize and stop `dsh web`, then replace `desktop` with `web`. The web service must run on the same machine as Deskfolk. Repeat for each profile in use and restart Harness and Deskfolk. From a source checkout, run `node plugins/deskfolk-deepseek-harness/setup.mjs --profile desktop` from the repository root.
 
-The plugin requires Node.js 22 or later. Plugin `0.2.2` has been tested with Harness `0.2.1-rc.2`, `0.3.0-rc.4`, `0.3.0-rc.5`, `0.4.0-alpha.1` and `0.4.1-alpha.1`. The npm CLI for `0.3.0-rc.4`, `0.4.0-alpha.1` and `0.4.1-alpha.1` requires Node.js `^24.22.3 || >=26.13.1`. The adaptation preserves nested tool activity in Agent Mode and native PTC question reminders through late replies.
+The plugin requires Node.js 22 or later. Plugin `0.2.3` has been tested with Harness `0.2.1-rc.2`, `0.3.0-rc.4`, `0.3.0-rc.5`, `0.4.0-alpha.1`, `0.4.0-rc.2`, `0.4.1-alpha.1` and `0.4.1-alpha.2`. Recent npm CLI releases require Node.js `^24.22.3 || >=26.13.1`. Check the exact CLI version before installing. Tests cover nested tool activity in Agent Mode, PTC questions through late replies, rejected appends and the [native Agent cleanup used by session deletion](docs/deepseek-harness-0.4.1-alpha.2.md).
 
 </details>
 

@@ -13,7 +13,9 @@ const runtimes = new Map([
   ['0.3.0-rc.4', '4.2.1'],
   ['0.3.0-rc.5', '4.2.1'],
   ['0.4.0-alpha.1', '4.2.2-alpha.3'],
+  ['0.4.0-rc.2', '4.3.0'],
   ['0.4.1-alpha.1', '4.3.1-alpha.1'],
+  ['0.4.1-alpha.2', '4.3.1-alpha.3'],
 ])
 
 const help = `Exercise Deskfolk with the real, pinned Harness runtime in an isolated fixture.
@@ -32,7 +34,8 @@ export async function runRuntimeSmoke(runtimeDirectory) {
   const cordis = runtimes.get(harness)
   assert(cordis, `Unsupported smoke runtime: ${harness}`)
   const splitStore = harness !== '0.2.1-rc.2'
-  const currentContracts = harness === '0.4.1-alpha.1'
+  const currentContracts = harness.startsWith('0.4.1-alpha.')
+  const appendAdmission = harness === '0.4.1-alpha.2'
   const versions = {
     '@deepseek-ai/cordis': cordis,
     '@deepseek-ai/dsh-scope': harness,
@@ -112,7 +115,8 @@ export async function runRuntimeSmoke(runtimeDirectory) {
       wire: { viewSchema: directorySchema, view: state => state },
     })
     const agents = new Map()
-    ctx.provide('agents', { get: id => agents.get(id), list: () => [...agents.values()] })
+    if (appendAdmission) await ctx.plugin(modules['@deepseek-ai/dsh-agent'].AgentRegistry)
+    else ctx.provide('agents', { get: id => agents.get(id), list: () => [...agents.values()] })
     if (currentContracts) await ctx.plugin(modules['@deepseek-ai/dsh-user-questions'].default)
     const id = 'runtime-smoke-main', meta = { cwd: runtimeRoot }
     let session
@@ -129,17 +133,23 @@ export async function runRuntimeSmoke(runtimeDirectory) {
     }
     const agent = { id: session.id, session, status: 'idle' }
     const target = scopeTarget(agent, agent)
-    agents.set(agent.id, agent)
+    let detachAgent
+    if (appendAdmission) detachAgent = ctx.agents.enter(agent)
+    else agents.set(agent.id, agent)
     const answer = { answers: [{ id: 'smoke', selected: ['OK'] }] }
     let respond = () => answer
     ctx.on('user-questions/request', async request => respond(request))
-    plugin = await ctx.plugin(deskfolk)
+    // Cordis 4.3.1-alpha.3 fibers are thenable and await to the plugin value.
+    // Keep the lifecycle handle separately on both old and new runtimes.
+    plugin = ctx.plugin(deskfolk)
+    await plugin
     assert.equal(plugin.state, 2) // FiberState.ACTIVE is a type-only const enum.
     await waitFor(() => bodies.some(body => body.event === 'snapshot'))
 
     let downstreamCreated = 0
     ctx.on('agent/created', () => { downstreamCreated++ })
-    assert.equal(await ctx.serial(target, 'agent/created', { agent, source: 'create' }), undefined)
+    if (appendAdmission) await ctx.agents.announce(agent, 'create')
+    else assert.equal(await ctx.serial(target, 'agent/created', { agent, source: 'create' }), undefined)
     assert.equal(downstreamCreated, 1, 'The observer must not claim a serial lifecycle event')
     if (currentContracts) {
       let reached = false
@@ -150,6 +160,27 @@ export async function runRuntimeSmoke(runtimeDirectory) {
       assert.equal(ctx.bail('deskfolk-smoke/bail'), false)
       assert.equal(await ctx.serial('deskfolk-smoke/bail'), false)
       assert.equal(reached, false, 'Cordis 4.3 must stop only at the false probe')
+    }
+    if (appendAdmission) {
+      // Rejected candidates never enter the committed event stream observed
+      // by Deskfolk, including atomic batches and non-Error thrown values.
+      const beforeRejectedAppend = bodies.length
+      const originalLength = session.snapshotEvents().length
+      const rejection = new Error('PRIVATE_APPEND_REJECTION')
+      const stopAdmission = ctx.on('session/before-append', (_, event) => {
+        if (event.type === 'approval/asked') return rejection
+        if (event.type === 'turn/start') throw 'PRIVATE_APPEND_THROW'
+      }, { global: true })
+      assert.throws(() => session.append('approval/asked', { id: 'rejected' }), error => error === rejection)
+      assert.throws(() => session.append('turn/start', { turn: 99 }), error => error === 'PRIVATE_APPEND_THROW')
+      assert.throws(() => session.append([
+        [move, { cwd: 'PRIVATE_REJECTED_DIRECTORY' }],
+        ['approval/asked', { id: 'rejected-batch' }],
+      ]), error => error === rejection)
+      stopAdmission()
+      await new Promise(resolve => setTimeout(resolve, 30))
+      assert.equal(session.snapshotEvents().length, originalLength)
+      assert.equal(bodies.length, beforeRejectedAppend, 'Rejected events must not reach Deskfolk')
     }
     session.append(move, { cwd: directory })
     agent.status = 'running'
@@ -255,7 +286,33 @@ export async function runRuntimeSmoke(runtimeDirectory) {
     agent.status = 'idle'
     ctx.emit(target, 'agent/status', { agent, status: 'idle' })
     await waitFor(() => bodies.some(body => body.event === 'agent/status' && body.status === 'idle' && body.turn === 1))
-    ctx.emit(target, 'agent/disposed', { agent })
+    if (appendAdmission) {
+      // Session deletion releases its held Agent through this native registry
+      // detach edge. In-flight native calls still return their original values.
+      session.append('turn/start', { turn: 2 })
+      const deletedTool = Promise.withResolvers(), deletedQuestion = Promise.withResolvers()
+      respond = () => deletedQuestion.promise
+      const toolAtDeletion = ctx.waterfall(target, 'tools/execute', {
+        agent, callId: 'deleted-tool', name: 'edit',
+      }, () => deletedTool.promise)
+      const questionAtDeletion = ctx.waterfall(target, 'user-questions/request', {
+        agent, wait: { callId: 'deleted-question' }, questions: [],
+      }, () => undefined)
+      await waitFor(() => bodies.some(body => body.callId === 'deleted-question'))
+      detachAgent()
+      assert.equal(ctx.agents.get(agent.id), undefined)
+      await waitFor(() => bodies.some(body => body.event === 'agent/disposed'))
+      const disposed = bodies.findLast(body => body.event === 'agent/disposed')
+      assert.equal(disposed.status, 'idle')
+      assert.deepEqual(disposed.pendingInputs, [])
+      assert.deepEqual(disposed.activeTools, [])
+      const beforeDeletedSettlement = bodies.length
+      deletedTool.resolve(result); deletedQuestion.resolve(answer)
+      assert.equal(await toolAtDeletion, result)
+      assert.equal(await questionAtDeletion, answer)
+      await new Promise(resolve => setTimeout(resolve, 30))
+      assert.equal(bodies.length, beforeDeletedSettlement)
+    } else ctx.emit(target, 'agent/disposed', { agent })
     await waitFor(() => bodies.some(body => body.event === 'agent/disposed'))
 
     assert(bodies.some(body => body.event === 'turn/start' && body.cwd === directory))
@@ -297,6 +354,7 @@ export async function runRuntimeSmoke(runtimeDirectory) {
       nestedProgramExecutionObserved: true,
       restartPreservedInflightResults: true,
       ...(currentContracts && { synchronousUnloadSignal: true, nativeContinuedPtcQuestionSettled: true }),
+      ...(appendAdmission && { rejectedAppendStayedSilent: true, nativeRegistryDisposalClearedPendingCalls: true }),
       privateTextAbsent: true,
       unloadRemovedListeners: true,
     }

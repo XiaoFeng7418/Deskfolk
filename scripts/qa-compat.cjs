@@ -31,7 +31,7 @@ function runScenario(runtime, scenario) {
   }
 }
 
-const {app, BrowserWindow, dialog, screen} = require('electron');
+const {app, BrowserWindow, dialog, ipcMain, screen} = require('electron');
 const dir = process.env.DESKFOLK_QA_DIR;
 assert(dir && process.env.PET_TEST_MODE === '1' && dir === process.env.PET_USER_DATA, 'Run with npm run test:compat');
 assert(!app.commandLine.hasSwitch('no-sandbox'), 'Electron QA requires the default sandbox');
@@ -227,6 +227,36 @@ async function run() {
   await search('CODEX');
   assert.equal(await projectJS('document.querySelectorAll(".projects-card").length'), 1);
   assert(await projectJS('!!document.querySelector(".projects-card .projects-link-button")'));
+  await projectJS('document.querySelector(".projects-card .projects-link-button").focus()');
+  assert(await projectJS('document.activeElement.matches(".projects-card .projects-link-button")'));
+  await send('input/required', {kind: 'question', callId: 'qa-focus'});
+  await until('project refresh with keyboard focus', () => projectJS('document.querySelectorAll(".projects-metric-number")[1].textContent === "2"'));
+  assert(await projectJS('document.activeElement.matches(".projects-card .projects-link-button")'), 'live project updates preserve session-link focus');
+
+  // Exercise out-of-order replies without launching either installed assistant.
+  let finishCodex;
+  let codexOpens = 0;
+  ipcMain.removeHandler('pet:open-codex');
+  ipcMain.handle('pet:open-codex', () => {
+    codexOpens++;
+    return new Promise(resolve => { finishCodex = resolve; });
+  });
+  ipcMain.removeHandler('pet:open-dsh');
+  ipcMain.handle('pet:open-dsh', () => ({ok: false}));
+  await projectJS('document.querySelector(".projects-card .projects-link-button").click()');
+  await until('delayed Codex launch', () => codexOpens === 1);
+  await projectJS('document.querySelectorAll(".projects-header-actions button")[2].click()');
+  const dshFailure = '没有找到 DeepSeek Harness 窗口，请先启动它。';
+  await until('newer Harness launch feedback', () => projectJS('document.querySelector(".projects-operation-status").textContent === ' + JSON.stringify(dshFailure)));
+  await send('input/resolved', {callId: 'qa-focus'});
+  await until('project refresh during Codex launch', () => projectJS('document.querySelectorAll(".projects-metric-number")[1].textContent === "1"'));
+  assert(await projectJS('document.querySelector(".projects-card .projects-link-button").disabled'), 'rebuilt session links stay disabled during launch');
+  await projectJS('document.querySelector(".projects-card .projects-link-button").dispatchEvent(new MouseEvent("click"))');
+  assert.equal(codexOpens, 1, 'live updates cannot allow duplicate Codex dispatch');
+  finishCodex({ok: true, targeted: true});
+  await until('Codex launch complete', () => projectJS('!document.querySelectorAll(".projects-header-actions button")[1].disabled'));
+  assert.equal(await projectJS('document.querySelector(".projects-card .projects-link-button").disabled'), false);
+  assert.equal(await projectJS('document.querySelector(".projects-operation-status").textContent'), dshFailure, 'earlier Codex success cannot clear later Harness failure');
   await projectJS('document.querySelector("[data-filter=pending]").click()');
   assert(await projectJS('!!document.querySelector(".projects-empty .projects-reset")'));
   await search('');

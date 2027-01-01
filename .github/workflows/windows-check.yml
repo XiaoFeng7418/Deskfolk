@@ -59,8 +59,12 @@ jobs:
             cordis: 4.2.1
           - harness: 0.4.0-alpha.1
             cordis: 4.2.2-alpha.3
+          - harness: 0.4.0-rc.2
+            cordis: 4.3.0
           - harness: 0.4.1-alpha.1
             cordis: 4.3.1-alpha.1
+          - harness: 0.4.1-alpha.2
+            cordis: 4.3.1-alpha.3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,7 +83,7 @@ jobs:
           if ($env:HARNESS_VERSION -ne '0.2.1-rc.2') {
             $modules += 'error', 'llm', 'session-data', 'session-data-persisted', 'session-persistence', 'session-store'
           }
-          if ($env:HARNESS_VERSION -eq '0.4.1-alpha.1') {
+          if ($env:HARNESS_VERSION -in @('0.4.1-alpha.1', '0.4.1-alpha.2')) {
             $modules += 'agent', 'tools', 'typert-protocol', 'user-questions'
           }
           $packages = $modules | ForEach-Object { "@deepseek-ai/dsh-$_@$env:HARNESS_VERSION" }

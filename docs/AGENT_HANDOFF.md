@@ -4,9 +4,13 @@
 
 > **兼容分支说明（2026-12-25）** 本文记录 v1.0.0 时期的架构和交接基线。当前分支基于 v1.1.1，接入方式、兼容范围和测试命令见[项目说明](../README.md)与[DeepSeek Harness 插件说明](../plugins/deskfolk-deepseek-harness/README.md)。历史版本号、文件指纹和验证记录仅适用于当时的快照。
 
-## 社区版维护说明（v1.3.0）
+## 社区版维护说明（v1.3.2）
 
 社区版从 [stable 分支](https://github.com/XiaoFeng7418/Deskfolk/tree/stable)发布，版本以[发行标签](https://github.com/XiaoFeng7418/Deskfolk/releases)和对应提交中的 `package.json` 为准。以下编号章节保留上游历史记录。
+
+- 本轮修复与验收见 [v1.3.2 发布验证](verification/v1.3.2.md)，Harness 新版契约见 [0.4.1-alpha.2 适配](deepseek-harness-0.4.1-alpha.2.md)。维护社区版只修改 `stable`，`main` 保留上游 PR 基线。
+- `renderer/operation-status.ts` 保证项目刷新和助手启动共享提示时由最新操作更新。项目卡片重建同步启动中的禁用状态，并按项目与会话标识恢复键盘焦点。
+- Claude 适配器将原生 `prompt_id` 与本地 `turnId` 分开保存，已知不同 prompt 的迟到事件不能修改当前提问。没有原生 ID 的事件仍依赖 Host 顺序，不能保证识别所有乱序事件。被忽略的子代理开始与结束事件不得绑定主任务身份。
 
 - `renderer/project-filter.ts` 在渲染层筛选项目卡片。待处理看项目的提问或审批状态，工作中看 `workingSessionCount`。两个条件可同时成立。统计和今日小结始终基于筛选前的数据。
 - 生产构建后运行 `npm run test:compat`。打包后运行 `node scripts/qa-packaged.mjs`。指定 `--app-dir <目录>` 可验证从安装包解出的应用，目录内须有 `Deskfolk.exe` 和 `resources/app.asar`。

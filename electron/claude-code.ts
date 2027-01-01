@@ -47,6 +47,7 @@ export type ClaudeEventInput = {
 
 interface ClaudeSessionState {
   turnId?: string;
+  promptId?: string;
   running: boolean;
   pending: Set<string>;
   cwd?: string;
@@ -92,13 +93,19 @@ export class ClaudeCodeAdapter {
     const hook = text(payload.hook_event_name, 60);
     const nativeSession = text(payload.session_id, 100);
     if (!hook || !nativeSession) return [];
+    // Ignored subagent lifecycle hooks must not change the parent identity.
+    const subagent = !!text(payload.agent_id);
+    if (subagent && ['UserPromptSubmit', 'Stop', 'StopFailure'].includes(hook)) return [];
     const sessionId = CLAUDE_SESSION_PREFIX + nativeSession;
     const state = this.state(sessionId);
+    const promptId = text(payload.prompt_id, 100);
+    // Delayed hooks from a known older prompt must not resolve, add or mutate
+    // the current prompt's requests. Missing IDs retain the host event order.
+    if (hook !== 'UserPromptSubmit' && promptId && state.promptId && promptId !== state.promptId) return [];
+    // Keep a generated turn stable when the host supplies its ID on a later hook.
+    if (hook !== 'UserPromptSubmit' && state.turnId && !state.promptId) state.promptId = promptId;
     const cwd = text(payload.cwd, 1024);
     if (cwd) state.cwd = cwd;
-    // Subagent turns are part of the parent turn; they never start or end it.
-    const subagent = !!text(payload.agent_id);
-    const promptId = text(payload.prompt_id, 100);
     const base = () => ({ sessionId, turnId: state.turnId!, projectPath: state.cwd,
       project: claudeProjectName(state.cwd) });
     const out: ClaudeEventInput[] = [];
@@ -114,6 +121,7 @@ export class ClaudeCodeAdapter {
       if (!state.turnId) {
         // The pet started mid-turn: adopt the host's turn identity.
         state.turnId = promptId ?? `turn:${this.makeId()}`;
+        state.promptId = promptId;
         state.running = true;
       }
       if (state.pending.has(callId)) return;
@@ -124,20 +132,15 @@ export class ClaudeCodeAdapter {
     const finish = (type: PetEventType, outcome: CompletionOutcome) => {
       if (!state.turnId) return;
       resolveAll();
-      if (promptId && promptId !== state.turnId) {
-        // A delayed end for an older prompt; the reducer only records it.
-        out.push({ ...base(), turnId: promptId, id: `claude-code:end:${nativeSession}:${promptId}`, type, outcome });
-        return;
-      }
       state.running = false;
       out.push({ ...base(), id: `claude-code:end:${nativeSession}:${state.turnId}`, type, outcome });
     };
 
     switch (hook) {
       case 'UserPromptSubmit': {
-        if (subagent) break;
         resolveAll();
         state.turnId = promptId ?? `turn:${this.makeId()}`;
+        state.promptId = promptId;
         state.running = true;
         out.push({ ...base(), id: `claude-code:start:${nativeSession}:${state.turnId}`, type: 'work_started' });
         break;
@@ -162,12 +165,10 @@ export class ClaudeCodeAdapter {
         break;
       }
       case 'Stop': {
-        if (subagent) break;
         finish('task_complete', 'success');
         break;
       }
       case 'StopFailure': {
-        if (subagent) break;
         const failure = claudeFailureType(payload);
         finish('turn_ended', failure && QUOTA_FAILURES.has(failure) ? 'quota_exhausted' : 'failed');
         break;

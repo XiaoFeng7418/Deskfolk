@@ -4,6 +4,7 @@ import type { ProjectDashboardData } from '../shared/types';
 import './projects-view.css';
 import { mountTitleBar } from './window-chrome';
 import {filterProjects, type ProjectFilter} from './project-filter';
+import {createOperationStatus} from './operation-status';
 
 type DashboardProject = ProjectDashboardData['projects'][number];
 
@@ -171,6 +172,7 @@ function projectCard(project: DashboardProject, openThread: (id: string, button:
     const label = locale() === 'en' ? 'Open in Codex' : '打开 Codex 会话';
     const button = element('button', 'projects-link-button', label);
     button.type = 'button';
+    button.dataset.sessionId = id;
     button.setAttribute('aria-label', label + ' · ' + title.textContent);
     button.title = locale() === 'en'
       ? 'Opens the Codex session waiting for input, then an active session, then the latest one.'
@@ -218,6 +220,7 @@ export async function setupProjectsView(): Promise<void> {
 
   const status = element('p', 'projects-operation-status', t('正在读取项目状态……'));
   status.setAttribute('role', 'status');
+  const beginOperation = createOperationStatus(status, t);
   const overview = element('section', 'projects-overview');
   overview.dataset.i18nAria='项目概况';overview.setAttribute('aria-label',t('项目概况'));
   const working = metric('正在工作的项目');
@@ -295,11 +298,16 @@ export async function setupProjectsView(): Promise<void> {
   let eventSignature: string | undefined;
   let hasSnapshot = false;
   let disposed = false;
+  const setCodexBusy = (busy: boolean) => {
+    openCodex.disabled = busy;
+    for (const button of projectList.querySelectorAll<HTMLButtonElement>('button[data-session-id]')) button.disabled = busy;
+  };
 
   const openCodexWindow = async (id: string | undefined, button: HTMLButtonElement) => {
     if (openCodex.disabled || disposed) return;
-    openCodex.disabled = button.disabled = true;
-    setText(status, t('正在打开 Codex……'));
+    setCodexBusy(true);
+    button.disabled = true;
+    const feedback = beginOperation('正在打开 Codex……');
     try {
       const result = await window.petBridge.openCodex(id);
       if (disposed) return;
@@ -308,14 +316,17 @@ export async function setupProjectsView(): Promise<void> {
         const message = result.ok
           ? (en ? 'Codex opened. Select the session manually.' : '已打开 Codex，请手动选择会话。')
           : (en ? 'Could not open this session. Refresh and try again.' : '无法打开此会话，请刷新后重试。');
-        setText(status, message);
+        feedback(message);
       } else {
-        setText(status, result.ok ? '' : t('没有找到 Codex 窗口，请先启动 Codex。'));
+        feedback(result.ok ? '' : '没有找到 Codex 窗口，请先启动 Codex。');
       }
     } catch {
-      if (!disposed) setText(status, t('暂时无法打开 Codex。请在任务栏中打开。'));
+      if (!disposed) feedback('暂时无法打开 Codex。请在任务栏中打开。');
     } finally {
-      if (!disposed) openCodex.disabled = button.disabled = false;
+      if (!disposed) {
+        setCodexBusy(false);
+        button.disabled = false;
+      }
     }
   };
 
@@ -336,6 +347,10 @@ export async function setupProjectsView(): Promise<void> {
     filters.append(button);
   }
   const renderCards = () => {
+    const active = document.activeElement;
+    const focused = active instanceof HTMLButtonElement && projectList.contains(active) && active.dataset.sessionId
+      ? {project: active.closest<HTMLElement>('.projects-card')?.dataset.projectKey, session: active.dataset.sessionId}
+      : undefined;
     for (const [key, button] of buttons) button.setAttribute('aria-pressed', String(key === filter));
     const shown = filterProjects(ordered, filter, search.value);
     const filtered = filter !== 'all' || !!search.value.trim();
@@ -343,7 +358,12 @@ export async function setupProjectsView(): Promise<void> {
       ? t('显示 {count} / {total} 个项目', {count: shown.length, total: ordered.length})
       : t('同一项目的会话合并显示'));
     const fragment = document.createDocumentFragment();
-    for (const project of shown) fragment.append(projectCard(project, openCodexWindow));
+    for (const project of shown) {
+      const card = projectCard(project, openCodexWindow);
+      const button = card.querySelector<HTMLButtonElement>('button[data-session-id]');
+      if (button) button.disabled = openCodex.disabled;
+      fragment.append(card);
+    }
     if (!shown.length) {
       const empty = element('div', 'projects-empty');
       if (filtered) {
@@ -363,6 +383,11 @@ export async function setupProjectsView(): Promise<void> {
       fragment.append(empty);
     }
     projectList.replaceChildren(fragment);
+    if (focused) {
+      const replacement = [...projectList.querySelectorAll<HTMLButtonElement>('button[data-session-id]')].find(button =>
+        button.dataset.sessionId === focused.session && button.closest<HTMLElement>('.projects-card')?.dataset.projectKey === focused.project);
+      replacement?.focus({preventScroll: true});
+    }
   };
   search.addEventListener('input', renderCards);
   document.addEventListener('keydown', event => {
@@ -390,13 +415,11 @@ export async function setupProjectsView(): Promise<void> {
       projectSignature = undefined;
       eventSignature = undefined;
     }
-    const firstSnapshot = !hasSnapshot;
     hasSnapshot = true;
     openCodex.hidden = !['all','codex'].includes(data.preferences.followAgent);
     openDsh.hidden = !['all','deepseek'].includes(data.preferences.followAgent);
     monitoring.hidden = openCodex.hidden;
     main.setAttribute('aria-busy', 'false');
-    if (firstSnapshot) setText(status, '');
     setText(working.number, String(data.workingProjectCount));
     setText(pending.number, String(data.pendingRequestCount));
     setText(total.number, String(data.projects.length));
@@ -449,12 +472,13 @@ export async function setupProjectsView(): Promise<void> {
     if (disposed || refresh.disabled) return;
     refresh.disabled = true;
     refresh.textContent = t('读取中…');
-    if (hasSnapshot) setText(status, '');
+    const feedback = beginOperation(hasSnapshot ? '' : '正在读取项目状态……');
     if (!hasSnapshot) main.setAttribute('aria-busy', 'true');
     try {
       render(await window.petBridge.getProjects());
+      if (!disposed) feedback('');
     } catch {
-      if (!disposed) setText(status, t('项目状态暂时无法读取。可以稍后刷新。'));
+      if (!disposed) feedback('项目状态暂时无法读取。可以稍后刷新。');
     } finally {
       if (!disposed) {
         main.setAttribute('aria-busy', 'false');
@@ -467,13 +491,14 @@ export async function setupProjectsView(): Promise<void> {
   refresh.addEventListener('click', () => { void load(); });
   openCodex.addEventListener('click', () => { void openCodexWindow(undefined, openCodex); });
   openDsh.addEventListener('click', async () => {
+    if (openDsh.disabled || disposed) return;
     openDsh.disabled = true;
-    setText(status, t('正在打开 DeepSeek Harness……'));
+    const feedback = beginOperation('正在打开 DeepSeek Harness……');
     try {
       const result = await window.petBridge.openDsh();
-      if (!disposed) setText(status, result.ok ? '' : t('没有找到 DeepSeek Harness 窗口，请先启动它。'));
+      if (!disposed) feedback(result.ok ? '' : '没有找到 DeepSeek Harness 窗口，请先启动它。');
     } catch {
-      if (!disposed) setText(status, t('暂时无法打开 DeepSeek Harness。请在任务栏中打开。'));
+      if (!disposed) feedback('暂时无法打开 DeepSeek Harness。请在任务栏中打开。');
     } finally {
       if (!disposed) openDsh.disabled = false;
     }

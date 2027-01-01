@@ -54,6 +54,19 @@ test('subagent stops never end or celebrate the parent turn',()=>{
   assert.equal(r.celebrated.length,0);
 });
 
+test('an ignored subagent hook cannot bind the parent prompt identity',()=>{
+  for (const end of ['UserPromptSubmit', 'Stop', 'StopFailure']) {
+    const a=adapter();
+    let r=run(a,[hook('UserPromptSubmit')]);
+    const turn=r.sessions['claude-code:'+S].turnId;
+    assert.deepEqual(a.translate(hook(end,{prompt_id:'child-prompt',agent_id:'sub-1'})),[]);
+    r=run(a,[hook('Stop',{prompt_id:'parent-prompt'})],r.sessions);
+    assert.equal(r.activity.phase,'idle',end);
+    assert.equal(r.celebrated.length,1,end);
+    assert.equal(r.sessions['claude-code:'+S].turnId,turn);
+  }
+});
+
 test('permission prompt asks, a finished tool resolves it, and no celebration happens while asking',()=>{
   const a=adapter();
   let r=run(a,[hook('UserPromptSubmit',{prompt_id:P1}),hook('Notification',{prompt_id:P1,notification_type:'permission_prompt'})]);
@@ -113,6 +126,53 @@ test('a delayed Stop for an older prompt cannot stop the newer prompt',()=>{
   assert.equal(r.celebrated.length,0);
 });
 
+test('a delayed terminal hook cannot resolve the newer prompt question',()=>{
+  for (const end of ['Stop', 'StopFailure']) {
+    const a=adapter();
+    let r=run(a,[hook('UserPromptSubmit',{prompt_id:P1}),hook('UserPromptSubmit',{prompt_id:P2}),
+      hook('PreToolUse',{prompt_id:P2,tool_name:'AskUserQuestion',tool_use_id:'new-question'})]);
+    r=run(a,[hook(end,{prompt_id:P1,error_type:'server_error'})],r.sessions);
+    assert.equal(r.activity.phase,'asking',end);
+    assert.deepEqual(r.sessions['claude-code:'+S].pendingInputIds,['new-question']);
+    assert.equal(r.celebrated.length,0);
+    r=run(a,[hook('PostToolUse',{prompt_id:P2,tool_name:'AskUserQuestion'})],r.sessions);
+    assert.equal(r.activity.phase,'working');
+  }
+});
+
+test('hooks identified as an older prompt cannot change current pending input or directory',()=>{
+  for (const late of [
+    {hook_event_name:'PostToolUse'}, {hook_event_name:'PostToolUseFailure'},
+    {hook_event_name:'PermissionDenied'}, {hook_event_name:'ElicitationResult'},
+    {hook_event_name:'SessionEnd'},
+  ]) {
+    const a=adapter();
+    let r=run(a,[hook('UserPromptSubmit',{prompt_id:P1}),hook('UserPromptSubmit',{prompt_id:P2}),
+      hook('PreToolUse',{prompt_id:P2,tool_name:'AskUserQuestion',tool_use_id:'new-question'})]);
+    const events=a.translate(hook(late.hook_event_name,{prompt_id:P1,cwd:'D:\\Old'}));
+    assert.deepEqual(events,[],late.hook_event_name);
+    r=run(a,[hook('Stop',{prompt_id:P2,cwd:undefined})],r.sessions);
+    assert.equal(r.shown.at(-1)?.projectPath,'D:\\Work\\Deskfolk');
+    assert.equal(r.activity.phase,'idle');
+    assert.equal(r.celebrated.length,1);
+  }
+});
+
+test('an older prompt cannot add a question or idle notice to the current turn',()=>{
+  for (const late of [
+    {hook_event_name:'PreToolUse',tool_name:'AskUserQuestion',tool_use_id:'old-question'},
+    {hook_event_name:'Notification',notification_type:'permission_prompt'},
+    {hook_event_name:'Notification',notification_type:'idle_prompt'},
+  ]) {
+    const a=adapter();
+    let r=run(a,[hook('UserPromptSubmit',{prompt_id:P1}),hook('UserPromptSubmit',{prompt_id:P2})]);
+    assert.deepEqual(a.translate(hook(late.hook_event_name,{...late,prompt_id:P1,cwd:'D:\\Old'})),[]);
+    r=run(a,[hook('Stop',{prompt_id:P2})],r.sessions);
+    assert.equal(r.activity.phase,'idle');
+    assert.equal(r.celebrated.length,1);
+  }
+});
+
 test('Claude and Codex sessions in different projects make super work',()=>{
   const a=adapter();
   let r=run(a,[hook('UserPromptSubmit',{prompt_id:P1})]);
@@ -138,4 +198,17 @@ test('missing prompt_id still pairs start and end; malformed payloads are ignore
   assert.deepEqual(a.translate(null),[]);
   assert.deepEqual(a.translate({hook_event_name:'Stop'}),[]);
   assert.ok(start.sessionId.startsWith('claude-code:'));
+});
+
+test('a native prompt ID arriving after a generated start preserves the local turn identity',()=>{
+  const a=adapter();
+  let r=run(a,[hook('UserPromptSubmit')]);
+  const turn=r.sessions['claude-code:'+S].turnId;
+  r=run(a,[hook('PreToolUse',{prompt_id:P1,tool_name:'AskUserQuestion',tool_use_id:'question'})],r.sessions);
+  assert.equal(r.activity.phase,'asking');
+  assert.equal(r.sessions['claude-code:'+S].turnId,turn);
+  r=run(a,[hook('Stop',{prompt_id:P1})],r.sessions);
+  assert.equal(r.activity.phase,'idle');
+  assert.equal(r.celebrated.length,1);
+  assert.equal(r.sessions['claude-code:'+S].turnId,turn);
 });
